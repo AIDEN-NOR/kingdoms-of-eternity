@@ -1,42 +1,70 @@
-// Optimized 2.5D Isometric World Map Renderer (Viewport Culling, 48x48..128x128,
-// Seasons, Day/Night, Clouds, Water Animation, Flags, Map Modes, Minimap & A* Pathfinding)
+// Painterly 2.5D Hexagonal Global Map Renderer (HoMM3 / Disciples aesthetic!)
+// Uses cached seamless Canvas textures, organic trees & craggy mountains,
+// glowing political hex borders, animated water caustics, clouds, flags & minimap.
 
 import { WTILE } from './state.js';
 import { SEASONS } from '../../data/epochs.js';
 import { drawWavingFlag } from './sprites.js';
+import { TEX } from './textures.js';
+
+const Y_SCALE = 0.68;
+const SQRT3 = Math.sqrt(3);
 
 export function worldToScreen(wx, wy, cam) {
-  const tw = cam.zoom * 1.8;
-  const th = cam.zoom * 0.92;
-  const sx = (wx - wy) * (tw / 2) + cam.x;
-  const sy = (wx + wy) * (th / 2) + cam.y;
-  return { sx, sy, tw, th };
+  const size = cam.zoom;
+  const w = SQRT3 * size;
+  const sx = cam.x + w * (wx + 0.5 * (wy & 1));
+  const sy = cam.y + (size * 1.5 * wy) * Y_SCALE;
+  return { sx, sy, size };
 }
 
-export function screenToWorld(px, py, cam, w, h) {
-  const tw = cam.zoom * 1.8;
-  const th = cam.zoom * 0.92;
-  const dx = px - cam.x;
-  const dy = py - cam.y;
-  const wx = Math.floor((dx / (tw / 2) + dy / (th / 2)) / 2);
-  const wy = Math.floor((dy / (th / 2) - dx / (tw / 2)) / 2);
-  if (wx < 0 || wy < 0 || wx >= w || wy >= h) return null;
-  return { x: wx, y: wy };
+export function screenToWorld(px, py, cam, mapW, mapH) {
+  const size = cam.zoom;
+  const ly = (py - cam.y) / Y_SCALE;
+  const lx = px - cam.x;
+  const approxY = Math.round(ly / (size * 1.5));
+  const w = SQRT3 * size;
+  const approxX = Math.round(lx / w - 0.5 * (approxY & 1));
+
+  let best = null, bestD = Infinity;
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const x = approxX + dx, y = approxY + dy;
+      if (x < 0 || y < 0 || x >= mapW || y >= mapH) continue;
+      const p = worldToScreen(x, y, cam);
+      const d = (px - p.sx) ** 2 + ((py - p.sy) / Y_SCALE) ** 2;
+      if (d < bestD && d <= size * size * 0.95) { bestD = d; best = { x, y }; }
+    }
+  }
+  return best;
+}
+
+function drawHex(ctx, cx, cy, size) {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI / 180) * (60 * i - 30);
+    const vx = cx + size * Math.cos(a);
+    const vy = cy + size * Math.sin(a) * Y_SCALE;
+    if (i === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
+  }
+  ctx.closePath();
+}
+
+const HEX_EVEN = [[1,0],[0,-1],[-1,-1],[-1,0],[-1,1],[0,1]];
+const HEX_ODD  = [[1,0],[1,-1],[0,-1],[-1,0],[0,1],[1,1]];
+function hexNeigh(x, y) {
+  return ((y & 1) ? HEX_ODD : HEX_EVEN).map(([dx, dy]) => [x + dx, y + dy]);
 }
 
 export function findWorldPath(state, sx, sy, gx, gy, allowNaval = false) {
   const { w, h, tiles } = state.world;
   if (sx === gx && sy === gy) return [];
-  const startK = `${sx},${sy}`;
-  const goalK = `${gx},${gy}`;
-  const open = [{ x: sx, y: sy, g: 0, f: Math.abs(gx - sx) + Math.abs(gy - sy) }];
-  const came = new Map();
-  const gScore = new Map([[startK, 0]]);
-  const closed = new Set();
-  const dirs = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]];
+  const startK = `${sx},${sy}`, goalK = `${gx},${gy}`;
+  const open = [{ x: sx, y: sy, g: 0, f: Math.hypot(gx - sx, gy - sy) }];
+  const came = new Map(), gScore = new Map([[startK, 0]]), closed = new Set();
 
   let iter = 0;
-  while (open.length && iter < 1200) {
+  while (open.length && iter < 1400) {
     iter++;
     open.sort((a, b) => a.f - b.f);
     const cur = open.shift();
@@ -55,8 +83,7 @@ export function findWorldPath(state, sx, sy, gx, gy, allowNaval = false) {
     if (closed.has(ck)) continue;
     closed.add(ck);
 
-    for (const [dx, dy] of dirs) {
-      const nx = cur.x + dx, ny = cur.y + dy;
+    for (const [nx, ny] of hexNeigh(cur.x, cur.y)) {
       if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
       const nk = `${nx},${ny}`;
       if (closed.has(nk)) continue;
@@ -68,251 +95,305 @@ export function findWorldPath(state, sx, sy, gx, gy, allowNaval = false) {
       if (ng < (gScore.get(nk) ?? Infinity)) {
         gScore.set(nk, ng);
         came.set(nk, ck);
-        open.push({ x: nx, y: ny, g: ng, f: ng + Math.abs(gx - nx) + Math.abs(gy - ny) });
+        open.push({ x: nx, y: ny, g: ng, f: ng + Math.hypot(gx - nx, gy - ny) });
       }
     }
   }
   return [];
 }
 
+// Cache CanvasPatterns on first use
+const patternCache = new WeakMap();
+function getPatterns(ctx) {
+  let map = patternCache.get(ctx);
+  if (map) return map;
+  map = {};
+  for (const [k, canvas] of Object.entries(TEX.terrain)) {
+    if (canvas) map[k] = ctx.createPattern(canvas, 'repeat');
+  }
+  patternCache.set(ctx, map);
+  return map;
+}
+
 export function renderGlobalMap(ctx, state, cam, hoverTile, previewPath, mapMode, t) {
-  const W = ctx.canvas.width;
-  const H = ctx.canvas.height;
+  const W = ctx.canvas.width, H = ctx.canvas.height;
   const { w, h, tiles, fog, deposits, landmarks } = state.world;
   const season = SEASONS[Math.floor((state.turn - 1) / 4) % 4];
-  const isWinter = season.id === 'winter';
-  const isAutumn = season.id === 'autumn';
+  const isWinter = season.id === 'winter', isAutumn = season.id === 'autumn';
+  const size = cam.zoom;
+  const pats = getPatterns(ctx);
 
-  ctx.fillStyle = '#09111a';
+  ctx.fillStyle = '#090e16';
   ctx.fillRect(0, 0, W, H);
 
-  // Compute approximate visible tile bounds for fast culling (handles 128x128 at 60fps!)
-  const corners = [
-    screenToWorld(0, 0, cam, w, h) || { x: 0, y: 0 },
-    screenToWorld(W, 0, cam, w, h) || { x: w - 1, y: 0 },
-    screenToWorld(0, H, cam, w, h) || { x: 0, y: h - 1 },
-    screenToWorld(W, H, cam, w, h) || { x: w - 1, y: h - 1 }
-  ];
-  let minX = w, maxX = 0, minY = h, maxY = 0;
-  for (const pt of corners) {
-    minX = Math.min(minX, pt.x); maxX = Math.max(maxX, pt.x);
-    minY = Math.min(minY, pt.y); maxY = Math.max(maxY, pt.y);
-  }
-  // Safe generous margin around screen corners
-  minX = Math.max(0, minX - 18); maxX = Math.min(w - 1, maxX + 18);
-  minY = Math.max(0, minY - 18); maxY = Math.min(h - 1, maxY + 18);
+  // Visible row/col range for fast 60fps culling even on 128x128 maps
+  const minY = Math.max(0, Math.floor((-cam.y / Y_SCALE) / (size * 1.5)) - 2);
+  const maxY = Math.min(h - 1, Math.ceil(((H - cam.y) / Y_SCALE) / (size * 1.5)) + 2);
+  const hexW = SQRT3 * size;
+  const minX = Math.max(0, Math.floor((-cam.x) / hexW) - 2);
+  const maxX = Math.min(w - 1, Math.ceil((W - cam.x) / hexW) + 2);
 
-  const tw = cam.zoom * 1.8;
-  const th = cam.zoom * 0.92;
-
-  // Build quick owner lookup for political borders
-  const cityOwnerColor = (x, y) => {
+  // Territory owner helper
+  const getOwner = (x, y) => {
     for (const c of state.cities) {
       if (!c.ownerId) continue;
-      if (Math.abs(c.wx - x) <= 4 && Math.abs(c.wy - y) <= 4 && Math.hypot(c.wx - x, c.wy - y) <= 4.3) {
-        const n = state.nations.find(na => na.id === c.ownerId);
-        return n ? n.color : null;
+      if (Math.abs(c.wx - x) <= 4 && Math.abs(c.wy - y) <= 4 && Math.hypot(c.wx - x, c.wy - y) <= 4.1) {
+        return c.ownerId;
       }
     }
     return null;
   };
 
+  // Align world patterns with camera pan so textures stick to the land!
+  ctx.save();
   for (let y = minY; y <= maxY; y++) {
     for (let x = minX; x <= maxX; x++) {
       const idx = y * w + x;
       const fState = fog[idx];
-      const sx = (x - y) * (tw / 2) + cam.x;
-      const sy = (x + y) * (th / 2) + cam.y;
-      if (sx < -tw || sx > W + tw || sy < -th * 2 || sy > H + th * 2) continue;
+      const { sx, sy } = worldToScreen(x, y, cam);
+      if (sx < -size * 2 || sx > W + size * 2 || sy < -size * 2 || sy > H + size * 2) continue;
 
-      ctx.beginPath();
-      ctx.moveTo(sx, sy - th / 2);
-      ctx.lineTo(sx + tw / 2, sy);
-      ctx.lineTo(sx, sy + th / 2);
-      ctx.lineTo(sx - tw / 2, sy);
-      ctx.closePath();
+      drawHex(ctx, sx, sy, size + 0.8);
 
       if (fState === 0) {
-        ctx.fillStyle = '#0c1018';
+        ctx.fillStyle = '#0b0f17';
         ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.025)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
         continue;
       }
 
       const tile = tiles[idx];
-      let fill = '#355430';
-      if (tile === WTILE.SEA) {
-        const wave = Math.sin(t * 2 + x * 0.6 + y * 0.4) * 8;
-        fill = `rgb(${18 + wave * 0.4}, ${56 + wave}, ${92 + wave})`;
-      } else if (tile === WTILE.RIVER) fill = '#276a94';
-      else if (tile === WTILE.GRASS) fill = isWinter ? '#7f949c' : (isAutumn ? '#5c5b2f' : ((x + y) & 1 ? '#395c32' : '#33542d'));
-      else if (tile === WTILE.FOREST) fill = isWinter ? '#597070' : '#254225';
-      else if (tile === WTILE.HILLS) fill = isWinter ? '#8c99a1' : '#5e563c';
-      else if (tile === WTILE.MOUNTAIN) fill = '#474752';
-      else if (tile === WTILE.DESERT) fill = '#b59859';
-      else if (tile === WTILE.SWAMP) fill = '#34473a';
-      else if (tile === WTILE.SNOW) fill = '#c8d8e0';
+      const patKey = tile === WTILE.SEA ? 'sea'
+        : tile === WTILE.RIVER ? 'river'
+        : tile === WTILE.FOREST ? 'forest'
+        : tile === WTILE.HILLS ? 'hills'
+        : tile === WTILE.MOUNTAIN ? 'mountain'
+        : tile === WTILE.DESERT ? 'desert'
+        : tile === WTILE.SWAMP ? 'swamp'
+        : tile === WTILE.SNOW ? 'snow'
+        : isWinter ? 'grassWinter' : isAutumn ? 'grassAutumn' : 'grass';
 
-      ctx.fillStyle = fill;
+      ctx.save();
+      ctx.translate(cam.x, cam.y);
+      ctx.fillStyle = pats[patKey] || '#34522e';
+      ctx.restore();
       ctx.fill();
 
-      // Political territory tint (stronger in Political map mode!)
-      const polCol = cityOwnerColor(x, y);
-      if (polCol && tile !== WTILE.SEA) {
-        ctx.fillStyle = polCol + (mapMode === 'political' ? '55' : '22');
-        ctx.fill();
-      }
-
-      ctx.strokeStyle = 'rgba(0,0,0,0.18)';
-      ctx.lineWidth = 0.8;
+      // Soft organic hex seam
+      ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+      ctx.lineWidth = 1;
       ctx.stroke();
 
-      // 2.5D Terrain details (Forest trees, Mountain peaks, Water shimmer)
+      // Glowing Political Territory Borders (like v2!)
+      const ownerId = tile !== WTILE.SEA ? getOwner(x, y) : null;
+      if (ownerId) {
+        const owner = state.nations.find(n => n.id === ownerId);
+        if (owner) {
+          ctx.fillStyle = owner.color + (mapMode === 'political' ? '38' : '18');
+          ctx.fill();
+          const neighs = hexNeigh(x, y);
+          const edgeMap = [0, 5, 4, 3, 2, 1];
+          for (let i = 0; i < 6; i++) {
+            const [nx, ny] = neighs[i];
+            const nOwner = (nx >= 0 && ny >= 0 && nx < w && ny < h) ? getOwner(nx, ny) : null;
+            if (nOwner !== ownerId) {
+              const ei = edgeMap[i];
+              const a1 = (Math.PI / 180) * (60 * ei - 30);
+              const a2 = (Math.PI / 180) * (60 * ((ei + 1) % 6) - 30);
+              ctx.beginPath();
+              ctx.moveTo(sx + size * 0.96 * Math.cos(a1), sy + size * 0.96 * Math.sin(a1) * Y_SCALE);
+              ctx.lineTo(sx + size * 0.96 * Math.cos(a2), sy + size * 0.96 * Math.sin(a2) * Y_SCALE);
+              ctx.strokeStyle = owner.color;
+              ctx.lineWidth = 2.6;
+              ctx.stroke();
+            }
+          }
+        }
+      }
+
+      // Lush 2.5D Organic Terrain Props (multi-layered HoMM3-style trees, rocky peaks, dunes, reeds)
+      const sc = size / 34;
       if (tile === WTILE.FOREST) {
-        const treeCol = isWinter ? '#3a5757' : isAutumn ? '#8c4b1f' : '#1b381b';
-        for (const [dx, dy] of [[-7, -2], [6, 1], [0, -5]]) {
-          ctx.fillStyle = '#3b2618';
-          ctx.fillRect(sx + dx - 1, sy + dy, 2, 5);
-          ctx.fillStyle = treeCol;
-          ctx.beginPath();
-          ctx.moveTo(sx + dx, sy + dy - 12);
-          ctx.lineTo(sx + dx - 6, sy + dy + 1);
-          ctx.lineTo(sx + dx + 6, sy + dy + 1);
-          ctx.closePath(); ctx.fill();
+        for (const [dx, dy, ts] of [[-11, -3, 1], [10, -2, 0.92], [0, 4, 1.12]]) {
+          const tx = sx + dx * sc, ty = sy + dy * sc;
+          // Ambient occlusion shadow
+          ctx.fillStyle = 'rgba(0,0,0,0.36)';
+          ctx.beginPath(); ctx.ellipse(tx + 2, ty + 4 * sc, 9 * ts * sc, 4.5 * ts * sc, 0, 0, Math.PI * 2); ctx.fill();
+          // Trunk
+          ctx.fillStyle = '#402a1a';
+          ctx.fillRect(tx - 1.5 * sc, ty - 2 * sc, 3 * sc, 7 * sc);
+          // Layered painterly foliage crown
+          const colDark = isWinter ? '#2c4a4c' : ((x + y) % 4 === 0 || isAutumn) ? '#7d3d18' : '#18361a';
+          const colMid  = isWinter ? '#4a7073' : ((x + y) % 4 === 0 || isAutumn) ? '#b86327' : '#2b592b';
+          const colHi   = isWinter ? '#8fb8ba' : ((x + y) % 4 === 0 || isAutumn) ? '#e08e3d' : '#4a853c';
+          ctx.fillStyle = colDark;
+          ctx.beginPath(); ctx.arc(tx, ty - 7 * ts * sc, 9 * ts * sc, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = colMid;
+          ctx.beginPath(); ctx.arc(tx - 2 * sc, ty - 10 * ts * sc, 7.5 * ts * sc, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = colHi;
+          ctx.beginPath(); ctx.arc(tx - 3.5 * sc, ty - 12 * ts * sc, 4.5 * ts * sc, 0, Math.PI * 2); ctx.fill();
         }
       } else if (tile === WTILE.MOUNTAIN) {
-        ctx.fillStyle = '#52525e';
+        // Multi-faceted shaded rocky mountain ridge
+        ctx.fillStyle = 'rgba(0,0,0,0.38)';
+        ctx.beginPath(); ctx.ellipse(sx + 4 * sc, sy + 7 * sc, 24 * sc, 10 * sc, 0, 0, Math.PI * 2); ctx.fill();
+        // Dark shadow slope (right)
+        ctx.fillStyle = '#363640';
         ctx.beginPath();
-        ctx.moveTo(sx, sy - th * 0.95);
-        ctx.lineTo(sx - tw * 0.36, sy + th * 0.15);
-        ctx.lineTo(sx + tw * 0.36, sy + th * 0.15);
+        ctx.moveTo(sx, sy - 26 * sc); ctx.lineTo(sx + 23 * sc, sy + 9 * sc); ctx.lineTo(sx - 2 * sc, sy + 11 * sc);
         ctx.closePath(); ctx.fill();
-        // Snow cap
-        ctx.fillStyle = '#dce6ed';
+        // Lit rock slope (left)
+        ctx.fillStyle = '#636270';
         ctx.beginPath();
-        ctx.moveTo(sx, sy - th * 0.95);
-        ctx.lineTo(sx - tw * 0.14, sy - th * 0.45);
-        ctx.lineTo(sx + tw * 0.12, sy - th * 0.48);
+        ctx.moveTo(sx, sy - 26 * sc); ctx.lineTo(sx - 23 * sc, sy + 9 * sc); ctx.lineTo(sx - 2 * sc, sy + 11 * sc);
         ctx.closePath(); ctx.fill();
-      } else if (tile === WTILE.SEA && (x + y) % 4 === 0) {
-        const wOff = Math.sin(t * 2.5 + x) * 4;
-        ctx.strokeStyle = 'rgba(180,230,255,0.22)';
-        ctx.beginPath(); ctx.moveTo(sx - 6 + wOff, sy); ctx.lineTo(sx + 6 + wOff, sy); ctx.stroke();
+        // Snow peak highlight
+        ctx.fillStyle = '#e3edf2';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - 26 * sc); ctx.lineTo(sx - 9 * sc, sy - 11 * sc); ctx.lineTo(sx - 2 * sc, sy - 13 * sc); ctx.lineTo(sx + 7 * sc, sy - 10 * sc);
+        ctx.closePath(); ctx.fill();
+      } else if (tile === WTILE.HILLS) {
+        const hg = ctx.createLinearGradient(sx - 18 * sc, sy - 8 * sc, sx + 18 * sc, sy + 6 * sc);
+        hg.addColorStop(0, '#8a7a52'); hg.addColorStop(1, '#473e29');
+        ctx.fillStyle = hg;
+        ctx.beginPath(); ctx.ellipse(sx, sy + 2 * sc, 19 * sc, 9 * sc, 0, Math.PI, 0); ctx.fill();
+      } else if (tile === WTILE.SEA && (x + y) % 3 === 0) {
+        const wOff = Math.sin(t * 2.4 + x * 0.8 + y) * 5;
+        ctx.strokeStyle = 'rgba(180, 232, 255, 0.28)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.moveTo(sx - 10 * sc + wOff, sy); ctx.quadraticCurveTo(sx + wOff, sy - 3, sx + 10 * sc + wOff, sy); ctx.stroke();
       }
 
       if (fState === 1) {
-        ctx.fillStyle = 'rgba(6, 10, 16, 0.48)';
+        drawHex(ctx, sx, sy, size + 0.8);
+        ctx.fillStyle = 'rgba(8, 11, 18, 0.5)';
         ctx.fill();
       }
     }
   }
+  ctx.restore();
 
   // Hover highlight
   if (hoverTile && fog[hoverTile.y * w + hoverTile.x] > 0) {
     const { sx, sy } = worldToScreen(hoverTile.x, hoverTile.y, cam);
-    ctx.beginPath();
-    ctx.moveTo(sx, sy - th / 2); ctx.lineTo(sx + tw / 2, sy);
-    ctx.lineTo(sx, sy + th / 2); ctx.lineTo(sx - tw / 2, sy);
-    ctx.closePath();
-    ctx.strokeStyle = '#ffe58f';
-    ctx.lineWidth = 2.2;
+    drawHex(ctx, sx, sy, size - 1);
+    ctx.strokeStyle = 'rgba(255, 228, 140, 0.9)';
+    ctx.lineWidth = 2.4;
     ctx.stroke();
   }
 
-  // Preview movement path
+  // Movement path preview
   if (previewPath && previewPath.length) {
     for (let i = 0; i < previewPath.length; i++) {
       const { sx, sy } = worldToScreen(previewPath[i].x, previewPath[i].y, cam);
       ctx.fillStyle = i < 6 ? '#6eff9e' : '#ff9452';
-      ctx.beginPath(); ctx.arc(sx, sy, i === previewPath.length - 1 ? 5.5 : 3.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(sx, sy, i === previewPath.length - 1 ? 6 : 4, 0, Math.PI * 2); ctx.fill();
     }
   }
 
-  // Resource deposits
+  // Resource deposits (detailed mines/wells instead of dots)
   for (const dep of deposits) {
     if (fog[dep.y * w + dep.x] === 0) continue;
     const { sx, sy } = worldToScreen(dep.x, dep.y, cam);
     if (sx < -40 || sx > W + 40 || sy < -40 || sy > H + 40) continue;
-    const col = dep.res === 'gold' ? '#f5c842' : dep.res === 'iron' ? '#9cb2c9'
-      : dep.res === 'coal' ? '#525866' : dep.res === 'oil' ? '#3d322c'
-      : dep.res === 'wood' ? '#8c5a2b' : '#b8c0c8';
-    ctx.fillStyle = '#241e1b';
-    ctx.beginPath(); ctx.roundRect(sx - 10, sy - 10, 20, 14, 3); ctx.fill();
+    const col = dep.res === 'gold' ? '#ffd754' : dep.res === 'iron' ? '#a6bdd4'
+      : dep.res === 'coal' ? '#606875' : dep.res === 'oil' ? '#4a3d35'
+      : dep.res === 'wood' ? '#a8723d' : '#c5cdd6';
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.beginPath(); ctx.ellipse(0, 4, 14, 7, 0, 0, Math.PI * 2); ctx.fill();
+    // Mine portal arch
+    ctx.fillStyle = '#47403a';
+    ctx.beginPath(); ctx.arc(0, 2, 11, Math.PI, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#141110';
+    ctx.beginPath(); ctx.arc(0, 2, 6, Math.PI, 0); ctx.closePath(); ctx.fill();
+    // Glowing resource vein crystal
     ctx.fillStyle = col;
-    ctx.beginPath(); ctx.arc(sx, sy - 4, mapMode === 'resources' ? 7 : 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, -10, mapMode === 'resources' ? 7 : 4.5, 0, Math.PI * 2); ctx.fill();
     if (dep.ownerId) {
       const n = state.nations.find(na => na.id === dep.ownerId);
-      if (n) drawWavingFlag(ctx, sx + 8, sy - 2, n.color, t, 0.7);
+      if (n) drawWavingFlag(ctx, 10, 0, n.color, t, 0.78);
     }
+    ctx.restore();
   }
 
-  // Ancient Precursor Ruins & Dungeons
+  // Ancient Precursor Ruins
   for (const lm of landmarks) {
     if (lm.visited || fog[lm.y * w + lm.x] === 0) continue;
     const { sx, sy } = worldToScreen(lm.x, lm.y, cam);
     if (sx < -40 || sx > W + 40 || sy < -40 || sy > H + 40) continue;
+    ctx.save();
+    ctx.translate(sx, sy);
     ctx.fillStyle = '#6c7a89';
-    ctx.fillRect(sx - 7, sy - 18, 5, 18);
-    ctx.fillRect(sx + 2, sy - 14, 5, 14);
-    ctx.fillStyle = '#6ce8ff';
-    ctx.shadowColor = '#6ce8ff'; ctx.shadowBlur = 8;
-    ctx.beginPath(); ctx.arc(sx, sy - 20, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(-8, -18, 5, 20); ctx.fillRect(3, -14, 5, 16);
+    ctx.fillStyle = '#78f5ff';
+    ctx.shadowColor = '#59e3ff'; ctx.shadowBlur = 12;
+    ctx.beginPath(); ctx.arc(0, -21, 5, 0, Math.PI * 2); ctx.fill();
     ctx.shadowBlur = 0;
+    ctx.restore();
   }
 
-  // Cities on Global Map (architecture evolves visually with Nation Epoch!)
+  // Cities on Global Map (Gothic Citadels -> Industrial -> Futuristic)
   for (const city of state.cities) {
     if (fog[city.wy * w + city.wx] === 0) continue;
     const { sx, sy } = worldToScreen(city.wx, city.wy, cam);
     if (sx < -60 || sx > W + 60 || sy < -60 || sy > H + 60) continue;
     const owner = state.nations.find(n => n.id === city.ownerId);
-    const col = owner ? owner.color : '#a8a8b3';
+    const col = owner ? owner.color : '#b0b5bf';
     const ep = owner ? owner.epoch : 1;
 
     ctx.save();
     ctx.translate(sx, sy);
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.beginPath(); ctx.ellipse(0, 4, 22, 10, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.48)';
+    ctx.beginPath(); ctx.ellipse(0, 6, 25, 11, 0, 0, Math.PI * 2); ctx.fill();
 
     if (ep >= 6) {
-      // Modern / Futuristic skyline
-      ctx.fillStyle = '#2d455e'; ctx.fillRect(-14, -22, 9, 24);
-      ctx.fillStyle = '#3b5c7d'; ctx.fillRect(-4, -34, 10, 36);
-      ctx.fillStyle = '#273c52'; ctx.fillRect(7, -18, 8, 20);
+      const g = ctx.createLinearGradient(-16, -34, 16, 4);
+      g.addColorStop(0, '#5a82a8'); g.addColorStop(1, '#1d2d42');
+      ctx.fillStyle = g;
+      ctx.fillRect(-15, -24, 9, 26); ctx.fillRect(-5, -38, 11, 40); ctx.fillRect(7, -20, 9, 22);
       ctx.fillStyle = ep >= 7 ? '#59e3ff' : '#ffe88a';
-      ctx.fillRect(-2, -30, 6, 3); ctx.fillRect(-2, -23, 6, 3); ctx.fillRect(-2, -16, 6, 3);
-    } else if (ep >= 4) {
-      // Industrial city with brick factory & smoke
-      ctx.fillStyle = '#7d4436'; ctx.fillRect(-15, -16, 30, 18);
-      ctx.fillStyle = '#4a4e54'; ctx.fillRect(-8, -28, 7, 16);
-      ctx.fillStyle = '#3a3d42'; ctx.fillRect(5, -24, 5, 12);
+      for (let wy = -32; wy <= -8; wy += 7) ctx.fillRect(-3, wy, 7, 3);
     } else {
-      // Medieval Wooden / Stone Citadel
-      ctx.fillStyle = ep === 1 ? '#7d5a38' : '#78736c';
-      ctx.fillRect(-15, -14, 30, 16);
-      ctx.fillRect(-18, -22, 8, 24);
-      ctx.fillRect(10, -22, 8, 24);
-      ctx.fillRect(-6, -28, 12, 28);
+      // Shaded HoMM3 stone/timber citadel
+      const wg = ctx.createLinearGradient(-20, -28, 20, 4);
+      wg.addColorStop(0, ep === 1 ? '#9c754b' : '#9c958a');
+      wg.addColorStop(1, ep === 1 ? '#573c22' : '#4a4640');
+      ctx.fillStyle = wg;
+      ctx.fillRect(-17, -16, 34, 20);
+      ctx.fillRect(-21, -26, 10, 30);
+      ctx.fillRect(11, -26, 10, 30);
+      ctx.fillRect(-7, -34, 14, 36);
+      // Spires
       ctx.fillStyle = col;
-      ctx.beginPath(); ctx.moveTo(-8, -28); ctx.lineTo(0, -39); ctx.lineTo(8, -28); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-23, -26); ctx.lineTo(-16, -38); ctx.lineTo(-9, -26); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(9, -26); ctx.lineTo(16, -38); ctx.lineTo(23, -26); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-9, -34); ctx.lineTo(0, -49); ctx.lineTo(9, -34); ctx.fill();
+      // Warm torchlit gate
+      ctx.fillStyle = '#ffcf66';
+      ctx.beginPath(); ctx.arc(0, 4, 5.5, Math.PI, 0); ctx.fill();
     }
-    drawWavingFlag(ctx, 13, -18, col, t, 0.85);
+    drawWavingFlag(ctx, 14, -22, col, t, 0.9);
 
-    // City Nameplate
-    ctx.font = 'bold 11px Georgia, serif';
+    ctx.font = 'bold 11.5px Georgia, serif';
     const label = `${city.name} (${city.pop})`;
-    const lw = ctx.measureText(label).width + 12;
-    ctx.fillStyle = 'rgba(12, 12, 16, 0.86)';
+    const lw = ctx.measureText(label).width + 14;
+    ctx.fillStyle = 'rgba(12, 10, 14, 0.88)';
     ctx.strokeStyle = col;
-    ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.roundRect(-lw / 2, 8, lw, 17, 4); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#f5ebd6';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(-lw / 2, 10, lw, 18, 4); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#f7ecd5';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, 0, 16.5);
+    ctx.fillText(label, 0, 19);
     ctx.restore();
   }
 
-  // Armies on Global Map
+  // Armies on Global Map (Mounted Heraldic Commander Token with Portrait!)
   for (const army of state.armies) {
     if (fog[army.y * w + army.x] !== 2 && army.ownerId !== 'p0') continue;
     const { sx, sy } = worldToScreen(army.x, army.y, cam);
@@ -323,58 +404,52 @@ export function renderGlobalMap(ctx, state, cam, hoverTile, previewPath, mapMode
     const bob = Math.sin(t * 4) * 2;
 
     ctx.save();
-    ctx.translate(sx, sy - 6 + bob);
+    ctx.translate(sx, sy - 8 + bob);
     if (isSel) {
-      ctx.strokeStyle = '#59e3ff';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.ellipse(0, 8, 16, 8, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = '#59e3ff'; ctx.lineWidth = 2.6;
+      ctx.shadowColor = '#59e3ff'; ctx.shadowBlur = 10;
+      ctx.beginPath(); ctx.ellipse(0, 10, 17, 9, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.shadowBlur = 0;
     }
-    // Shield emblem (original vector, no emoji!)
-    ctx.fillStyle = col;
-    ctx.strokeStyle = '#141218';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-10, -16); ctx.lineTo(10, -16); ctx.lineTo(10, -4);
-    ctx.lineTo(0, 4); ctx.lineTo(-10, -4); ctx.closePath();
-    ctx.fill(); ctx.stroke();
-    // Crossed sword silhouette inside shield
-    ctx.strokeStyle = '#141218';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath(); ctx.moveTo(-5, -12); ctx.lineTo(5, -3); ctx.moveTo(5, -12); ctx.lineTo(-5, -3); ctx.stroke();
-    // Total troop count badge
+    // Circular medallion with hero art for player
+    ctx.save();
+    ctx.beginPath(); ctx.arc(0, -10, 14, 0, Math.PI * 2); ctx.clip();
+    if (army.ownerId === 'p0' && TEX.heroArt) {
+      ctx.drawImage(TEX.heroArt, -14, -24, 28, 28);
+    } else {
+      ctx.fillStyle = col; ctx.fillRect(-14, -24, 28, 28);
+    }
+    ctx.restore();
+    ctx.strokeStyle = col; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(0, -10, 14, 0, Math.PI * 2); ctx.stroke();
+
     const total = army.stacks.reduce((a, s) => a + s.count, 0);
-    ctx.fillStyle = '#0e0c12';
-    ctx.fillRect(-10, 5, 20, 12);
+    ctx.fillStyle = '#121015';
+    ctx.strokeStyle = col; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.roundRect(-11, 2, 22, 13, 3); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#fff5dc';
     ctx.font = 'bold 10px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(String(total), 0, 14);
+    ctx.fillText(String(total), 0, 12);
     ctx.restore();
   }
 
-  // Drifting Atmospheric Clouds & Soft Shadows
+  // Drifting clouds & seasonal mood lighting
   ctx.save();
   for (let i = 0; i < 6; i++) {
     const cx = ((t * 14 * (0.7 + i * 0.12) + i * 290) % (W + 300)) - 150;
     const cy = 90 + (i * 137) % Math.max(200, H - 180);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
     ctx.beginPath();
-    ctx.ellipse(cx, cy, 95, 34, 0, 0, Math.PI * 2);
-    ctx.ellipse(cx + 45, cy - 10, 65, 26, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy, 105, 36, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 48, cy - 10, 72, 28, 0, 0, Math.PI * 2);
     ctx.fill();
   }
-  // Seasonal & Day/Night atmospheric tint
   ctx.fillStyle = season.tint;
   ctx.fillRect(0, 0, W, H);
-  const nightPhase = Math.max(0, Math.sin(state.turn * 0.7)) * 0.14;
-  if (nightPhase > 0.02) {
-    ctx.fillStyle = `rgba(10, 18, 42, ${nightPhase})`;
-    ctx.fillRect(0, 0, W, H);
-  }
   ctx.restore();
 }
 
-// Live Interactive Minimap Renderer
 export function renderMinimap(mCanvas, state, cam, viewW, viewH) {
   const mctx = mCanvas.getContext('2d');
   const mw = mCanvas.width, mh = mCanvas.height;
@@ -401,7 +476,6 @@ export function renderMinimap(mCanvas, state, cam, viewW, viewH) {
     mctx.fillStyle = owner ? owner.color : '#ddd';
     mctx.fillRect(c.wx * cw - 2, c.wy * ch - 2, 5, 5);
   }
-  // Camera center indicator
   const center = screenToWorld(viewW / 2, viewH / 2, cam, w, h);
   if (center) {
     mctx.strokeStyle = '#ffffff';

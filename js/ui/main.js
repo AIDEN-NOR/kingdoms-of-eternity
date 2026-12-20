@@ -28,6 +28,9 @@ import { screenToCityTile, renderCityBuilder } from '../engine/cityRenderer.js';
 import { TacticalBattle, BTILE } from '../combat/battle.js';
 import { TechTreeView } from '../research/techTree.js';
 import { SFX } from '../engine/audio.js';
+import { TEX, initTextures } from '../engine/textures.js';
+
+initTextures();
 
 const $ = id => document.getElementById(id);
 const canvas = $('mainCanvas');
@@ -85,10 +88,10 @@ function applyEraTheme() {
 }
 
 function centerOnTile(wx, wy) {
-  const tw = cam.zoom * 1.8;
-  const th = cam.zoom * 0.92;
-  cam.x = canvas.width / 2 - (wx - wy) * (tw / 2);
-  cam.y = canvas.height / 2 - (wx + wy) * (th / 2);
+  const size = cam.zoom;
+  const w = Math.sqrt(3) * size;
+  cam.x = canvas.width / 2 - w * (wx + 0.5 * (wy & 1));
+  cam.y = canvas.height / 2 - (size * 1.5 * wy) * 0.68;
 }
 
 function switchView(nextView) {
@@ -620,24 +623,45 @@ function launchBattle(ctxInfo) {
 
 function renderBattleHud(b) {
   if (!b) return;
-  const order = [b.activeUnit, ...b.queue].filter(u => u && u.count > 0).slice(0, 8);
-  $('battleTop').innerHTML = `
-    <strong style="color:var(--accent)">РАУНД ${b.round}</strong>
-    ${order.map(u => `
-      <span class="stack-pill" style="border-color:${u === b.activeUnit ? 'var(--cyan)' : u.side === 'player' ? 'var(--good)' : 'var(--bad)'}">
-        ${UNIT_MAP[u.unitId]?.name} (${u.count})
-      </span>
-    `).join('')}
-  `;
+  const order = [b.activeUnit, ...b.queue].filter(u => u && u.count > 0).slice(0, 10);
+  const mid = Math.ceil(order.length / 2);
+  const slotHtml = (u) => {
+    const act = u === b.activeUnit ? 'active' : '';
+    const img = TEX.portraits[u.unitId] || '';
+    return `
+      <div class="hex-slot ${u.side} ${act}" title="${UNIT_MAP[u.unitId]?.name} (${u.count})">
+        <div class="hex-frame"><img src="${img}" alt="" /></div>
+        <div class="hex-count">${u.count}</div>
+      </div>
+    `;
+  };
+  $('battleTop').innerHTML =
+    order.slice(0, mid).map(slotHtml).join('') +
+    `<div class="hex-round"><span>РАУНД</span><strong>${b.round}</strong></div>` +
+    order.slice(mid).map(slotHtml).join('');
 
   const u = b.activeUnit;
   const isP = u && u.side === 'player' && !b.autoBattle;
+  const def = u ? UNIT_MAP[u.unitId] : null;
+  const hpPct = u ? Math.round((u.hp / u.maxHp) * 100) : 100;
+  const totHp = u ? (u.count - 1) * u.maxHp + u.hp : 0;
+  const maxTot = u ? u.startCount * u.maxHp : 0;
   $('battleControls').innerHTML = `
-    <span style="color:var(--accent);font-weight:bold">${u ? `${UNIT_MAP[u.unitId]?.name} (${u.count})` : ''}</span>
-    <button class="btn" id="bWait" ${isP ? '' : 'disabled'}>Ждать</button>
-    <button class="btn" id="bDef" ${isP ? '' : 'disabled'}>Оборона (+35%)</button>
-    <button class="btn ${b.autoBattle ? 'active' : ''}" id="bAuto">Автобой</button>
-    <button class="btn danger" id="bRetreat">Отступить</button>
+    <div style="display:flex;flex-direction:column;gap:4px">
+      <button class="btn" id="bWait" ${isP ? '' : 'disabled'}>Ждать</button>
+      <button class="btn" id="bDef" ${isP ? '' : 'disabled'}>Оборона</button>
+    </div>
+    <div class="active-unit-center">
+      <div class="active-portrait-wrap">
+        <img src="${u ? (TEX.portraits[u.unitId] || '') : ''}" alt="" />
+        <div class="active-hp-bar"><div class="active-hp-fill" style="width:${hpPct}%"></div><span>${totHp}/${maxTot}</span></div>
+      </div>
+      <div class="active-unit-name">${def ? `${def.name} (${u.count})` : ''}</div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:4px">
+      <button class="btn primary ${b.autoBattle ? 'active' : ''}" id="bAuto">Автобой</button>
+      <button class="btn danger" id="bRetreat">Отступить</button>
+    </div>
   `;
   $('bWait').onclick = () => b.wait();
   $('bDef').onclick = () => b.defend();
