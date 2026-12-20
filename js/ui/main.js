@@ -21,10 +21,13 @@ import {
   setDiplomacyAction, runAINationsTurn, checkAICreationReqs, createPlayerAI,
   runPlayerAIDelegation, canAfford, spendRes, getNationMilitaryPower
 } from '../ai/aiStates.js';
+import * as THREE from '../../assets/vendor/three.module.js';
 import {
-  worldToScreen, screenToWorld, findWorldPath, renderGlobalMap, renderMinimap
+  findWorldPath, renderMinimap
 } from '../engine/worldRenderer.js';
-import { screenToCityTile, renderCityBuilder } from '../engine/cityRenderer.js';
+import { World3DScene } from '../engine/world3D.js';
+import { City3DScene } from '../engine/city3D.js';
+import { Battle3DScene } from '../combat/battle3D.js';
 import { TacticalBattle, BTILE } from '../combat/battle.js';
 import { TechTreeView } from '../research/techTree.js';
 import { SFX } from '../engine/audio.js';
@@ -35,6 +38,19 @@ initTextures();
 const $ = id => document.getElementById(id);
 const canvas = $('mainCanvas');
 const ctx = canvas.getContext('2d');
+
+// True 3D WebGL Renderer (Three.js PBR + PCFSoftShadowMap + ACESFilmic Tone Mapping!)
+const webglCanvas = $('webglCanvas');
+const renderer3D = new THREE.WebGLRenderer({ canvas: webglCanvas, antialias: true, powerPreference: 'high-performance' });
+renderer3D.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer3D.shadowMap.enabled = true;
+renderer3D.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer3D.toneMapping = THREE.ACESFilmicToneMapping;
+renderer3D.toneMappingExposure = 1.15;
+
+const world3D = new World3DScene(renderer3D);
+const city3D = new City3DScene(renderer3D);
+const battle3D = new Battle3DScene(renderer3D);
 
 let state = null;
 let view = 'menu'; // 'menu' | 'world' | 'city' | 'battle'
@@ -74,8 +90,13 @@ function toast(msg) {
 }
 
 function resize() {
-  canvas.width = window.innerWidth;
-  canvas.height = window.innerHeight;
+  const W = window.innerWidth, H = window.innerHeight;
+  canvas.width = W;
+  canvas.height = H;
+  renderer3D.setSize(W, H, false);
+  world3D.resize(W, H);
+  city3D.resize(W, H);
+  battle3D.resize(W, H);
 }
 window.addEventListener('resize', resize);
 resize();
@@ -88,10 +109,7 @@ function applyEraTheme() {
 }
 
 function centerOnTile(wx, wy) {
-  const size = cam.zoom;
-  const w = Math.sqrt(3) * size;
-  cam.x = canvas.width / 2 - w * (wx + 0.5 * (wy & 1));
-  cam.y = canvas.height / 2 - (size * 1.5 * wy) * 0.68;
+  world3D.centerOn(wx, wy);
 }
 
 function switchView(nextView) {
@@ -617,6 +635,7 @@ function launchBattle(ctxInfo) {
     context: ctxInfo,
     onEnd: handleBattleFinish
   });
+  battle3D.attachBattle(battle);
   battle.onStateChange = renderBattleHud;
   renderBattleHud(battle);
 }
@@ -989,6 +1008,31 @@ $('btnStartNew').onclick = () => {
   });
   startGameWithState(s);
 };
+$('btnDemoBattle3D').onclick = () => {
+  SFX.ensure();
+  SFX.startMusic();
+  state = createNewGameState({ mode: 'sandbox', size: 48, aiCount: 2, seed: 'DEMO-3D' });
+  applyEraTheme();
+  $('menuModal').classList.remove('open');
+  const pArmy = state.armies.find(a => a.ownerId === 'p0');
+  pArmy.stacks = [
+    { unitId: 'paladin', count: 5 },
+    { unitId: 'spearman', count: 12 },
+    { unitId: 'archer', count: 8 },
+    { unitId: 'knight', count: 5 }
+  ];
+  launchBattle({
+    type: 'field',
+    playerArmy: pArmy,
+    enemyStacks: [
+      { unitId: 'halberdier', count: 10 },
+      { unitId: 'crossbowman', count: 7 },
+      { unitId: 'knight', count: 4 },
+      { unitId: 'trebuchet', count: 2 }
+    ],
+    enemyNation: state.nations[1]
+  });
+};
 $('btnContinueAuto').onclick = () => {
   const s = loadFromSlot('auto');
   if (s) startGameWithState(s);
@@ -1087,7 +1131,7 @@ window.addEventListener('keydown', e => {
 canvas.addEventListener('mousedown', e => {
   if (view === 'world') {
     dragging = true; dragMoved = false;
-    dragStart = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y };
+    dragStart = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY };
   }
 });
 window.addEventListener('mousemove', e => {
@@ -1096,11 +1140,12 @@ window.addEventListener('mousemove', e => {
 
   if (view === 'world' && state) {
     if (dragging) {
-      const dx = e.clientX - dragStart.x, dy = e.clientY - dragStart.y;
-      if (Math.hypot(dx, dy) > 5) dragMoved = true;
-      cam.x = dragStart.cx + dx; cam.y = dragStart.cy + dy;
+      const dx = e.clientX - dragStart.lx, dy = e.clientY - dragStart.ly;
+      if (Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y) > 5) dragMoved = true;
+      world3D.panByPixels(dx, dy);
+      dragStart.lx = e.clientX; dragStart.ly = e.clientY;
     }
-    const h = screenToWorld(mx, my, cam, state.world.w, state.world.h);
+    const h = world3D.pickHex(mx, my, canvas.width, canvas.height, state.world.w, state.world.h);
     if (!hoverWorld || !h || hoverWorld.x !== h.x || hoverWorld.y !== h.y) {
       hoverWorld = h;
       const army = state.armies.find(a => a.id === state.selectedArmyId);
@@ -1110,16 +1155,16 @@ window.addEventListener('mousemove', e => {
     }
   } else if (view === 'city' && state) {
     const city = getActiveCity();
-    hoverCity = city ? screenToCityTile(mx, my, canvas.width, canvas.height, city.gridW, city.gridH) : null;
+    hoverCity = city ? city3D.pickTile(mx, my, canvas.width, canvas.height, city.gridW, city.gridH) : null;
   } else if (view === 'battle' && battle) {
-    const h = battle.screenToHex(mx, my, canvas.width, canvas.height);
+    const h = battle3D.pickHex(mx, my, canvas.width, canvas.height);
     battle.hoverHex = h;
     const tip = $('battleTerrainTip');
     if (h) {
       const tile = battle.grid[h.r]?.[h.c];
       if (tile === BTILE.FOREST) { tip.innerHTML = '<strong>Лес (Укрытие)</strong><br/>Отряд получает +25% к защите.'; tip.style.display = 'block'; }
       else if (tile === BTILE.HILLS) { tip.innerHTML = '<strong>Высота (Холмы)</strong><br/>Отряд получает +20% к атаке.'; tip.style.display = 'block'; }
-      else if (tile === BTILE.RIVER) { tip.innerHTML = '<strong>Река (Сложный рельеф)</strong><br/>Передвижение стоит 2 очка хода.'; tip.style.display = 'block'; }
+      else if (tile === BTILE.RIVER) { tip.innerHTML = '<strong>Сложный рельеф (Река)</strong><br/>Эта клетка считается за 2 при расчёте дистанции передвижения.'; tip.style.display = 'block'; }
       else tip.style.display = 'none';
     } else tip.style.display = 'none';
   }
@@ -1130,7 +1175,7 @@ window.addEventListener('mouseup', e => {
     dragging = false;
     if (!dragMoved && state) {
       const rect = canvas.getBoundingClientRect();
-      const h = screenToWorld(e.clientX - rect.left, e.clientY - rect.top, cam, state.world.w, state.world.h);
+      const h = world3D.pickHex(e.clientX - rect.left, e.clientY - rect.top, canvas.width, canvas.height, state.world.w, state.world.h);
       if (h) handleWorldClick(h.x, h.y);
     }
   }
@@ -1141,10 +1186,10 @@ canvas.addEventListener('click', e => {
   const mx = e.clientX - rect.left, my = e.clientY - rect.top;
   if (view === 'city' && state) {
     const city = getActiveCity();
-    const h = city ? screenToCityTile(mx, my, canvas.width, canvas.height, city.gridW, city.gridH) : null;
+    const h = city ? city3D.pickTile(mx, my, canvas.width, canvas.height, city.gridW, city.gridH) : null;
     if (h) handleCityGridClick(h.x, h.y);
   } else if (view === 'battle' && battle) {
-    const h = battle.screenToHex(mx, my, canvas.width, canvas.height);
+    const h = battle3D.pickHex(mx, my, canvas.width, canvas.height);
     if (h) battle.handleClick(h.c, h.r);
   }
 });
@@ -1152,7 +1197,7 @@ canvas.addEventListener('click', e => {
 canvas.addEventListener('wheel', e => {
   if (view !== 'world') return;
   e.preventDefault();
-  cam.zoom = Math.max(14, Math.min(48, cam.zoom + (e.deltaY > 0 ? -2.5 : 2.5)));
+  world3D.zoomBy(e.deltaY);
 }, { passive: false });
 
 $('minimapCanvas').addEventListener('click', e => {
@@ -1163,7 +1208,7 @@ $('minimapCanvas').addEventListener('click', e => {
   centerOnTile(wx, wy);
 });
 
-// Main 60 FPS Render Loop
+// Main 60 FPS 3D WebGL + 2D HUD Render Loop
 let lastTs = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - lastTs) / 1000);
@@ -1171,16 +1216,16 @@ function frame(now) {
   const t = now / 1000;
 
   if (view === 'world' && state) {
-    renderGlobalMap(ctx, state, cam, hoverWorld, previewPath, mapMode, t);
+    world3D.render(state, ctx, hoverWorld);
     renderMinimap($('minimapCanvas'), state, cam, canvas.width, canvas.height);
   } else if (view === 'city' && state) {
     const city = getActiveCity();
-    if (city) renderCityBuilder(ctx, city, state.nations[0], hoverCity, cityTool, selectedCityBuildingId, t);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (city) city3D.render(city, state.nations[0], hoverCity, dt);
   } else if (view === 'battle' && battle) {
-    battle.render(ctx, dt, t);
+    battle3D.render(ctx, dt, t);
   } else {
-    ctx.fillStyle = '#0b0a0e';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
   }
   requestAnimationFrame(frame);
 }
