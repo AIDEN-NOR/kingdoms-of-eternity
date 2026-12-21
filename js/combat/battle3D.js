@@ -159,9 +159,9 @@ export class Battle3DScene {
         grp.position.copy(pos);
 
         const fillMat = new THREE.MeshBasicMaterial({
-          color: tile === BTILE.FOREST ? 0x2a6e34 : tile === BTILE.HILLS ? 0x9e7d3b : tile === BTILE.RIVER ? 0x266d9e : 0x181614,
+          color: tile === BTILE.FOREST ? 0x2a6e34 : tile === BTILE.HILLS ? 0x9e7d3b : tile === BTILE.RIVER ? 0x266d9e : tile === BTILE.FORT ? 0x6b5b47 : (tile === BTILE.WALL || tile === BTILE.GATE) ? 0x5c5550 : 0x181614,
           transparent: true,
-          opacity: tile === BTILE.OPEN ? 0.08 : 0.34,
+          opacity: tile === BTILE.OPEN ? 0.08 : 0.38,
           side: THREE.DoubleSide
         });
         const fillMesh = new THREE.Mesh(fillGeo, fillMat);
@@ -176,11 +176,21 @@ export class Battle3DScene {
         outline.position.y = 0.032;
         grp.add(outline);
 
-        // 3D Props on Obstacle / Forest / Hills hexes
+        // 3D Props on Obstacle / Forest / Siege Wall / Gate hexes
         if (tile === BTILE.OBSTACLE) {
           const kind = (c + r) % 3 === 0 ? 'ruins' : ((c + r) % 2 === 0 ? 'rock' : 'barrels');
           const pr = createDioramaProp(kind);
           grp.add(pr);
+        } else if (tile === BTILE.WALL || tile === BTILE.GATE) {
+          const isGate = tile === BTILE.GATE;
+          const wallMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(isGate ? 1.35 : 1.55, isGate ? 1.5 : 2.1, 0.55),
+            new THREE.MeshStandardMaterial({ color: isGate ? 0x5c3c20 : 0x78746e, roughness: 0.85, metalness: isGate ? 0.25 : 0.05 })
+          );
+          wallMesh.position.y = isGate ? 0.75 : 1.05;
+          wallMesh.castShadow = wallMesh.receiveShadow = true;
+          grp.add(wallMesh);
+          grp.userData.fortMesh = wallMesh;
         } else if (tile === BTILE.FOREST) {
           const tr = createDioramaProp('tree_pine');
           tr.scale.setScalar(0.55);
@@ -202,12 +212,17 @@ export class Battle3DScene {
       this.unitMeshes.set(u.uid, mesh);
     }
 
-    // Hook into Battle VFX so attacks/spells spawn Volumetric 3D Beams & Fireballs!
+    // Hook into Battle VFX so attacks/spells spawn Volumetric 3D Beams, Parabolic Siege Arcs & Lunge Animations!
     const origAttack = battle.performAttack.bind(battle);
     battle.performAttack = (att, targ) => {
       const def = UNIT_MAP[att.unitId];
+      const fromPos = hexToWorld3D(att.c, att.r);
       const pos = hexToWorld3D(targ.c, targ.r);
-      if (def.role === 'siege' || def.epoch >= 7 || def.id === 'paladin' || def.id === 'archer' || Math.random() < 0.45) {
+      this.triggerLungeAnimation(att.uid, fromPos, pos);
+      if (def.role === 'siege') {
+        this.spawnParabolicShot(fromPos, pos, 0xff7a2a);
+        this.cameraShake = Math.max(this.cameraShake || 0, 0.35);
+      } else if (def.epoch >= 7 || def.id === 'paladin' || def.id === 'archer' || Math.random() < 0.45) {
         this.spawnHolyBeam(pos.x, pos.z, def.epoch >= 7 ? 0x6beeff : 0xffe484);
       } else {
         this.spawnImpactFlash(pos.x, pos.z, 0xffaa55);
@@ -221,6 +236,44 @@ export class Battle3DScene {
       const ep = hexToWorld3D(firstEnemy.c, firstEnemy.r);
       this.spawnHolyBeam(ep.x, ep.z, 0xffe58a);
     }
+  }
+
+  // Parabolic 3D Catapult / Artillery Projectile Arc
+  spawnParabolicShot(fromPos, toPos, colorHex = 0xff7a2a) {
+    const ball = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 10, 10),
+      new THREE.MeshBasicMaterial({ color: colorHex })
+    );
+    ball.position.copy(fromPos).add(new THREE.Vector3(0, 1.1, 0));
+    this.scene.add(ball);
+    const start = fromPos.clone().add(new THREE.Vector3(0, 1.1, 0));
+    const end = toPos.clone().add(new THREE.Vector3(0, 0.3, 0));
+    this.vfx3D.push({
+      mesh: ball,
+      age: 0,
+      maxAge: 0.65,
+      update: (t) => {
+        ball.position.lerpVectors(start, end, t);
+        ball.position.y += Math.sin(t * Math.PI) * 4.2;
+        if (t >= 0.95) this.spawnImpactFlash(toPos.x, toPos.z, colorHex);
+      }
+    });
+  }
+
+  // Brief melee lunge animation toward target
+  triggerLungeAnimation(uid, fromPos, toPos) {
+    const mesh = this.unitMeshes.get(uid);
+    if (!mesh) return;
+    const dir = toPos.clone().sub(fromPos).normalize().multiplyScalar(0.55);
+    this.vfx3D.push({
+      mesh: null,
+      age: 0,
+      maxAge: 0.24,
+      update: (t) => {
+        const offset = Math.sin(t * Math.PI);
+        mesh.position.set(fromPos.x + dir.x * offset, offset * 0.25, fromPos.z + dir.z * offset);
+      }
+    });
   }
 
   // Iconic Volumetric Golden Pillar of Light from the Sky (illuminates surrounding 3D rocks & units!)
@@ -342,16 +395,29 @@ export class Battle3DScene {
       }
     }
 
-    // Animate 3D Volumetric Beams & Impact Lights
+    // Sync breached 3D siege walls/gates with tactical grid
+    for (const h of this.hexMeshes) {
+      if (h.group.userData.fortMesh) {
+        const curTile = b.grid[h.r]?.[h.c];
+        h.group.userData.fortMesh.visible = (curTile === BTILE.WALL || curTile === BTILE.GATE);
+      }
+    }
+
+    // Animate 3D Volumetric Beams, Parabolic Siege Shots, Lunges & Impact Lights
     for (let i = this.vfx3D.length - 1; i >= 0; i--) {
       const v = this.vfx3D[i];
       v.age += dt;
       if (v.age >= v.maxAge) {
-        this.scene.remove(v.grp);
+        if (v.grp) this.scene.remove(v.grp);
+        if (v.mesh) this.scene.remove(v.mesh);
         this.vfx3D.splice(i, 1);
         continue;
       }
       const p = v.age / v.maxAge;
+      if (typeof v.update === 'function') {
+        v.update(p);
+        continue;
+      }
       const env = Math.sin(p * Math.PI);
       if (v.core) v.core.material.opacity = env * 0.95;
       if (v.outer) {
@@ -364,6 +430,19 @@ export class Battle3DScene {
       }
       if (v.light) v.light.intensity = env * 22;
     }
+
+    // Subtle camera impact shake on artillery/siege hits
+    if (this.cameraShake > 0.005) {
+      this.cameraShake = Math.max(0, this.cameraShake - dt * 1.8);
+      this.camera.position.set(
+        (Math.random() - 0.5) * this.cameraShake * 0.9,
+        14.5 + (Math.random() - 0.5) * this.cameraShake * 0.5,
+        15.2
+      );
+    } else {
+      this.camera.position.set(0, 14.5, 15.2);
+    }
+    this.camera.lookAt(0, 0, 0.4);
 
     // Render 3D WebGL Scene!
     this.renderer.render(this.scene, this.camera);

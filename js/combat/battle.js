@@ -4,6 +4,9 @@ import { UNIT_MAP } from '../../data/units.js';
 import { drawTacticalUnit } from '../engine/sprites.js';
 import { getTechModifiers } from '../economy/economy.js';
 import { SFX } from '../engine/audio.js';
+import { ensureArmyGeneral, getGeneralModifiers, awardGeneralXP } from '../warfare/generals.js';
+import { getLogisticsCombatMult, applyBattleFatigue } from '../warfare/logistics.js';
+import { SIEGE_PROFILES } from '../warfare/siege.js';
 
 export const B_COLS = 11;
 export const B_ROWS = 7;
@@ -13,7 +16,10 @@ export const BTILE = {
   FOREST: 1,   // +25% defense cover
   HILLS: 2,    // +20% attack high ground
   RIVER: 3,    // 2x movement cost
-  OBSTACLE: 4  // Impassable rock / ruins
+  OBSTACLE: 4, // Impassable rock / ruins
+  WALL: 5,     // Siege fortification wall (destructible)
+  GATE: 6,     // Siege city gate (destructible)
+  FORT: 7      // Fortress rampart (+35% defense)
 };
 
 const HEX_DIRS_EVEN = [[1,0],[0,-1],[-1,-1],[-1,0],[-1,1],[0,1]];
@@ -53,9 +59,22 @@ export class TacticalBattle {
     // opts: { state, playerNation, playerArmy, enemyNation, enemyStacks, context, onEnd }
     this.state = opts.state;
     this.playerNation = opts.playerNation;
+    this.playerArmy = opts.playerArmy || null;
     this.enemyNation = opts.enemyNation || null;
+    this.enemyArmy = opts.enemyArmy || null;
     this.context = opts.context;
     this.onEnd = opts.onEnd;
+    this.isSiege = opts.context?.type === 'siege';
+    this.isNaval = opts.context?.type === 'naval';
+    this.wallHp = this.isSiege ? (opts.context?.city?.wallHp ?? 300) : 0;
+    this.gateHp = this.isSiege ? (opts.context?.city?.gateHp ?? 180) : 0;
+    this.maxWallHp = this.wallHp;
+    this.maxGateHp = this.gateHp;
+
+    this.pGenMods = this.playerArmy ? getGeneralModifiers(ensureArmyGeneral(this.playerArmy)) : { atkMult: 1, defMult: 1, siegeMult: 1, moraleBonus: 0 };
+    this.eGenMods = this.enemyArmy ? getGeneralModifiers(ensureArmyGeneral(this.enemyArmy)) : { atkMult: 1, defMult: 1, siegeMult: 1, moraleBonus: 0 };
+    this.pLogMult = this.playerArmy ? getLogisticsCombatMult(this.playerArmy) : 1;
+    this.eLogMult = this.enemyArmy ? getLogisticsCombatMult(this.enemyArmy) : 1;
 
     this.round = 1;
     this.autoBattle = false;
@@ -66,15 +85,28 @@ export class TacticalBattle {
     this.floats = [];
     this.log = ['Сражение началось! Используйте рельеф: леса дают укрытие, холмы — бонус к атаке.'];
 
-    // Generate tactical terrain (forest cover, hills high-ground, river crossing, obstacles)
+    // Generate tactical terrain (forest cover, hills high-ground, river crossing, obstacles, or siege walls)
     this.grid = Array.from({ length: B_ROWS }, () => Array(B_COLS).fill(BTILE.OPEN));
-    for (let r = 0; r < B_ROWS; r++) {
-      for (let c = 3; c <= 7; c++) {
-        const rn = Math.random();
-        if (rn < 0.14) this.grid[r][c] = BTILE.FOREST;
-        else if (rn < 0.26) this.grid[r][c] = BTILE.HILLS;
-        else if (rn < 0.34) this.grid[r][c] = BTILE.RIVER;
-        else if (rn < 0.40 && c >= 4 && c <= 6) this.grid[r][c] = BTILE.OBSTACLE;
+    if (this.isSiege) {
+      for (let r = 0; r < B_ROWS; r++) {
+        this.grid[r][7] = r === 3 ? BTILE.GATE : BTILE.WALL;
+        if (r === 1 || r === 5) this.grid[r][8] = BTILE.FORT;
+      }
+      this.log.unshift('Осада города! Используйте осадные орудия для пролома стен и ворот.');
+    } else if (this.isNaval) {
+      for (let r = 0; r < B_ROWS; r++) {
+        for (let c = 2; c <= 8; c++) this.grid[r][c] = BTILE.RIVER;
+      }
+      this.log.unshift('Морское сражение! Флот и авиация получают преимущество на воде.');
+    } else {
+      for (let r = 0; r < B_ROWS; r++) {
+        for (let c = 3; c <= 7; c++) {
+          const rn = Math.random();
+          if (rn < 0.14) this.grid[r][c] = BTILE.FOREST;
+          else if (rn < 0.26) this.grid[r][c] = BTILE.HILLS;
+          else if (rn < 0.34) this.grid[r][c] = BTILE.RIVER;
+          else if (rn < 0.40 && c >= 4 && c <= 6) this.grid[r][c] = BTILE.OBSTACLE;
+        }
       }
     }
 
@@ -109,6 +141,8 @@ export class TacticalBattle {
 
   makeStack(slot, side, c, r, mods) {
     const def = UNIT_MAP[slot.unitId] || UNIT_MAP.spearman;
+    const gMods = side === 'player' ? this.pGenMods : this.eGenMods;
+    const logMult = side === 'player' ? this.pLogMult : this.eLogMult;
     return {
       uid: uidSeq++,
       unitId: def.id,
@@ -119,11 +153,11 @@ export class TacticalBattle {
       startCount: slot.count,
       hp: def.hp,
       maxHp: def.hp,
-      atk: Math.round(def.atk * (mods.atkMult || 1)),
-      def: def.def + Math.round((mods.defBonus || 0) * 0.2),
+      atk: Math.max(1, Math.round(def.atk * (mods.atkMult || 1) * (gMods.atkMult || 1) * logMult)),
+      def: Math.round((def.def + Math.round((mods.defBonus || 0) * 0.2)) * (gMods.defMult || 1)),
       spd: def.spd,
       range: def.range,
-      morale: 100,
+      morale: Math.min(120, 100 + (gMods.moraleBonus || 0)),
       retaliated: false,
       moved: false,
       defending: false,
@@ -161,8 +195,8 @@ export class TacticalBattle {
         if (nc < 0 || nr < 0 || nc >= B_COLS || nr >= B_ROWS) continue;
         if (this.unitAt(nc, nr)) continue;
         const tile = this.grid[nr][nc];
-        if (tile === BTILE.OBSTACLE && !isAir) continue;
-        const cost = (tile === BTILE.RIVER && !isAir) ? 2 : 1;
+        if ((tile === BTILE.OBSTACLE || tile === BTILE.WALL || tile === BTILE.GATE) && !isAir) continue;
+        const cost = (tile === BTILE.RIVER && !isAir && def.domain !== 'sea') ? 2 : 1;
         const nd = cur.d + cost;
         if (nd > u.spd) continue;
         const k = `${nc},${nr}`;
@@ -202,10 +236,40 @@ export class TacticalBattle {
   calcDamage(att, targ) {
     const aTile = this.grid[att.r][att.c];
     const tTile = this.grid[targ.r][targ.c];
+    const aDef = UNIT_MAP[att.unitId];
     let atk = att.atk * (aTile === BTILE.HILLS ? 1.2 : 1);
-    let def = targ.def * (tTile === BTILE.FOREST ? 1.25 : 1) * (targ.defending ? 1.35 : 1);
-    const ratio = Math.max(0.45, Math.min(2.4, 1 + (atk - def) * 0.045));
+    if (this.isNaval && aDef?.domain === 'sea') atk *= 1.25;
+
+    // Flanking / encirclement bonus (+25% if 2+ opposing units surround target)
+    const adjacentAttackers = hexNeighbors(targ.c, targ.r)
+      .map(([nc, nr]) => this.unitAt(nc, nr))
+      .filter(u => u && u.side === att.side).length;
+    if (adjacentAttackers >= 2) atk *= 1.25;
+
+    let def = targ.def * (tTile === BTILE.FOREST ? 1.25 : 1) * (tTile === BTILE.FORT ? 1.35 : 1) * (targ.defending ? 1.35 : 1);
+    const ratio = Math.max(0.45, Math.min(2.6, 1 + (atk - def) * 0.045));
     return Math.max(2, Math.round((atk * 0.65) * att.count * ratio * (0.9 + Math.random() * 0.2)));
+  }
+
+  /** Siege wall/gate breach attack from siege engines */
+  attackFortification(att, c, r) {
+    const tile = this.grid[r]?.[c];
+    if (tile !== BTILE.WALL && tile !== BTILE.GATE) return 0;
+    const def = UNIT_MAP[att.unitId];
+    const prof = SIEGE_PROFILES[def.id];
+    const gMods = att.side === 'player' ? this.pGenMods : this.eGenMods;
+    const mult = tile === BTILE.GATE ? (prof?.gateMult || 1.2) : (prof?.wallMult || 1.0);
+    const dmg = Math.max(12, Math.round(att.atk * att.count * 0.55 * mult * (gMods.siegeMult || 1)));
+    if (tile === BTILE.GATE) {
+      this.gateHp = Math.max(0, this.gateHp - dmg);
+      if (this.gateHp <= 0) { this.grid[r][c] = BTILE.OPEN; this.log.unshift('Ворота проломлены!'); }
+    } else {
+      this.wallHp = Math.max(0, this.wallHp - dmg);
+      if (this.wallHp <= 0) { this.grid[r][c] = BTILE.OPEN; this.log.unshift('Крепостная стена разрушена!'); }
+    }
+    this.vfx.push({ kind: 'boom', c, r, color: '#ff8a3a', age: 0, maxAge: 0.65 });
+    this.floats.push({ c, r, text: `-${dmg} 🧱`, color: '#ff9452', age: 0, maxAge: 1.2 });
+    return dmg;
   }
 
   applyDamage(targ, dmg, color = '#ffe58f') {

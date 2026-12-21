@@ -5,6 +5,7 @@ import { RESOURCES } from '../../data/epochs.js';
 import { AI_NATIONS_PRESETS } from '../../data/story.js';
 import { initDiplomacy } from '../ai/aiStates.js';
 import { computeNationEconomy } from '../economy/economy.js';
+import { ensureWarfareState } from '../warfare/warfareManager.js';
 
 export const SAVE_PREFIX = 'koe_v3_slot_';
 export const AUTOSAVE_KEY = 'koe_v3_autosave';
@@ -329,6 +330,7 @@ export function createNewGameState(opts = {}) {
     log: ['Вы начинаете путь с небольшого поселения «Град Рассвета». Развивайте базу, науку и армию!']
   };
 
+  ensureWarfareState(state);
   revealPlayerFog(state);
   computeNationEconomy(state, state.nations[0]);
   return state;
@@ -408,7 +410,10 @@ export function listSaveSlots() {
 
 export function migrateSaveIfNeeded(data) {
   if (!data) return null;
-  if (data.version === 3 && data.nations && data.world) return data;
+  if (data.version === 3 && data.nations && data.world) {
+    ensureWarfareState(data);
+    return data;
+  }
   // Migrate older v1/v2 save into a fresh v3 state while preserving gold & progress!
   const migrated = createNewGameState({ size: 48, seed: 'MIGRATED' });
   if (data.day) migrated.turn = data.day;
