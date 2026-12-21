@@ -3,6 +3,7 @@
 // rotating windmills, factories, skyscrapers, glowing fusion domes), torchlight & raycasting.
 
 import * as THREE from '../../assets/vendor/three.module.js';
+import { model, buildingModel, fortress } from './blender.js';
 import { BUILDING_MAP } from '../../data/buildings.js';
 import { getSharedPBRMaterials, createDioramaProp } from './threeMaterials.js';
 
@@ -16,14 +17,18 @@ export class City3DScene {
     this.scene.fog = new THREE.FogExp2(0x131618, 0.018);
 
     this.camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.5, 120);
-    this.camera.position.set(15, 16, 17);
-    this.camera.lookAt(0, 0, 0);
+    this.camera.position.set(7, 18, 22);
+    this.camera.lookAt(0, 0, -3.1);
 
     this.raycaster = new THREE.Raycaster();
     this.groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this.cityGroup = new THREE.Group();
     this.scene.add(this.cityGroup);
 
+    this.lawn=getSharedPBRMaterials().ground.clone();
+    this.lawn.color.setRGB(1.64,2.38,1.27);
+    this.stream=new THREE.MeshStandardMaterial({color:0x238ea4,roughness:.4});
+    this.paving=new THREE.MeshStandardMaterial({color:0x575560});
     this.spinners = [];
     this.hoverBox = null;
     this.lastSignature = '';
@@ -32,11 +37,12 @@ export class City3DScene {
   }
 
   setupLighting() {
-    const hemi = new THREE.HemisphereLight(0x88a4cc, 0x3b3024, 0.82);
+    const hemi = new THREE.HemisphereLight(0xc8ddff, 0xb18a66, 1.65);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffd49e, 1.85);
-    sun.position.set(16, 22, 12);
+    const sun = new THREE.DirectionalLight(0xffe6bf, 2.45);
+    sun.position.set(-16, 22, 12);
+    sun.shadow.normalBias=.018;
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.left = -16; sun.shadow.camera.right = 16;
@@ -60,94 +66,97 @@ export class City3DScene {
     };
   }
 
-  makeBuilding3D(bObj, epoch, nationColor) {
-    const def = BUILDING_MAP[bObj.type];
-    const m = getSharedPBRMaterials();
-    const g = new THREE.Group();
-    const sp = def?.sprite || 'hut';
-
-    if (bObj.buildLeft > 0) {
-      const base = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.45, 0.95), m.wood);
-      base.position.y = 0.23; base.castShadow = base.receiveShadow = true;
-      g.add(base);
-      return g;
-    }
-
-    if (sp === 'farm' || sp === 'hydroponics') {
-      const field = new THREE.Mesh(
-        new THREE.BoxGeometry(1.15, 0.08, 1.15),
-        new THREE.MeshStandardMaterial({ color: sp === 'hydroponics' ? 0x38b88a : 0xb5913b, roughness: 0.9 })
-      );
-      field.position.y = 0.05; field.receiveShadow = true;
-      const barn = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), m.wood);
-      barn.position.set(-0.28, 0.28, -0.25); barn.castShadow = true;
-      g.add(field, barn);
-    } else if (sp === 'windmill') {
-      const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.36, 1.35, 8), m.stone);
-      tower.position.y = 0.68; tower.castShadow = true;
-      const hub = new THREE.Group();
-      hub.position.set(0, 1.12, 0.28);
-      for (let i = 0; i < 4; i++) {
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.65, 0.03), m.wood);
-        blade.position.y = 0.32;
-        const arm = new THREE.Group();
-        arm.rotation.z = (Math.PI / 2) * i;
-        arm.add(blade);
-        hub.add(arm);
+  makeBuilding3D(building, color) {
+    const sprite=BUILDING_MAP[building.type]?.sprite;
+    const mesh=buildingModel(sprite,building,color);
+    if (sprite==='windmill' && !building.buildLeft) {
+      const hub=new THREE.Group();
+      hub.position.set(0,1.04,.34);
+      const bladeGeo=new THREE.BoxGeometry(.115,.55,.036);
+      for(let j=0;j<4;j++) {
+        const arm=new THREE.Group();
+        const blade=new THREE.Mesh(bladeGeo,getSharedPBRMaterials().wood);
+        blade.position.y=.32;
+        arm.rotation.z=j*Math.PI/2;
+        arm.add(blade);hub.add(arm);
       }
       this.spinners.push(hub);
-      g.add(tower, hub);
-    } else if (sp === 'factory' || sp === 'factory_mod' || sp === 'powerplant') {
-      const hall = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.72, 0.95), m.cliff);
-      hall.position.y = 0.36; hall.castShadow = hall.receiveShadow = true;
-      const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 1.65, 8), m.stone);
-      stack.position.set(0.32, 0.82, -0.25); stack.castShadow = true;
-      g.add(hall, stack);
-    } else if (sp === 'skyscraper' || sp === 'arcology' || sp === 'datacenter' || sp === 'fab') {
-      const h = sp === 'arcology' ? 2.6 : sp === 'skyscraper' ? 2.2 : 1.1;
-      const mat = new THREE.MeshStandardMaterial({ color: sp === 'datacenter' ? 0x1e344d : 0x456b8f, roughness: 0.22, metalness: 0.72 });
-      const b = new THREE.Mesh(new THREE.BoxGeometry(0.85, h, 0.85), mat);
-      b.position.y = h / 2; b.castShadow = b.receiveShadow = true;
-      g.add(b);
-    } else if (sp === 'fusion' || sp === 'wonder_ai') {
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.62, 0.45, 12), m.steel);
-      base.position.y = 0.22;
-      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.45, 14, 10), new THREE.MeshStandardMaterial({ color: 0x59e3ff, emissive: 0x38b8e0, emissiveIntensity: 0.7, roughness: 0.15 }));
-      dome.position.y = 0.6;
-      const light = new THREE.PointLight(0x59e3ff, 3.5, 6);
-      light.position.y = 1.0;
-      g.add(base, dome, light);
-    } else {
-      // Medieval/Renaissance Timber & Stone House / Castle / Barracks / Tavern
-      const isStone = epoch >= 2 || def?.epoch >= 2;
-      const h = sp === 'barracks' || sp === 'wonder_citadel' ? 1.05 : 0.68;
-      const walls = new THREE.Mesh(new THREE.BoxGeometry(0.92, h, 0.88), isStone ? m.stone : m.wood);
-      walls.position.y = h / 2; walls.castShadow = walls.receiveShadow = true;
-      const roofCol = sp === 'university' ? 0x2a4a7a : sp === 'tavern' ? 0x8f3229 : (isStone ? 0x7a3e2c : 0xa87d38);
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(0.76, 0.62, 4), new THREE.MeshStandardMaterial({ color: roofCol, roughness: 0.8 }));
-      roof.position.y = h + 0.3; roof.rotation.y = Math.PI / 4; roof.castShadow = true;
-      g.add(walls, roof);
+      mesh.add(hub);
     }
-    return g;
+    mesh.userData.cell={x:building.x,y:building.y};
+    return mesh;
+  }
+
+  zoomBy(delta) {
+    this.camera.zoom=THREE.MathUtils.clamp(this.camera.zoom*Math.exp(-delta*.001),.62,2.4);
+    this.camera.updateProjectionMatrix();
   }
 
   rebuildCity(city, nation) {
-    while (this.cityGroup.children.length) this.cityGroup.remove(this.cityGroup.children[0]);
+    this.cityGroup.traverse(o=>{
+      if(o.geometry && !o.geometry.hasAttribute('color')) o.geometry.dispose();
+    });
+    this.cityGroup.clear();
+    this.picks=[];
     this.spinners = [];
     const m = getSharedPBRMaterials();
     const { gridW, gridH, grid, buildings } = city;
 
     // Lush PBR Valley Ground
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(gridW * TILE_S + 16, gridH * TILE_S + 16), m.ground);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(gridW * TILE_S + 48, gridH * TILE_S + 48), this.lawn);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     this.cityGroup.add(ground);
 
-    // Perimeter autumn/pine trees & warm torches
-    for (let i = -3; i <= 3; i++) {
-      const tr = createDioramaProp(i % 2 === 0 ? 'tree_autumn' : 'tree_pine');
-      tr.position.set(i * 3.4, 0, -(gridH * TILE_S) / 2 - 2.2);
-      this.cityGroup.add(tr);
+    // The keep and curtain walls sit outside the playable grid.
+    const north = -gridH*TILE_S/2;
+    const castle = fortress(nation.epoch,nation.id,nation.color);
+    castle.position.set(-1.6,0,north-1.42);
+    castle.scale.setScalar(2.42);
+    castle.userData.cell={castle:true};
+    this.cityGroup.add(castle);
+    this.picks.push(castle);
+    for(let i=0;i<gridW;i++){
+      const x=(i-(gridW-1)/2)*TILE_S;
+      if(Math.abs(x+1.6)>1.65 && grid[0][i]!=='water'){
+        const piece=model(i%4===0?'tower':'wall',nation.color);
+        piece.position.set(x,0,north-.48);
+        this.cityGroup.add(piece);
+      }
+      const trees=model('grove'+(i%3));
+      trees.position.set(x,0,north-4.1);
+      trees.scale.setScalar(1.7);
+      this.cityGroup.add(trees);
+    }
+    for (let side of [-1,1]) for(let i=0;i<gridH;i++) {
+      const panel=model(i%5===0?'tower':'wall',nation.color);
+      panel.position.set(side*(gridW*TILE_S/2+.5),0,(i-(gridH-1)/2)*TILE_S);
+      panel.rotation.y=Math.PI/2;
+      this.cityGroup.add(panel);
+      const group=model('grove'+(i%3));
+      group.position.set(side*(gridW*TILE_S/2+2.35),0,panel.position.z);
+      group.scale.setScalar(1.4);
+      this.cityGroup.add(group);
+    }
+    for(const z of [-1,1]){
+      const row = z<0?0:gridH-1;
+      for(let x=0;x<gridW;x++)if(grid[row][x]==='water'){
+        const water=new THREE.Mesh(new THREE.PlaneGeometry(TILE_S,24),this.stream);
+        water.rotation.x=-Math.PI/2;
+        water.position.set(this.tileTo3D(x,row,gridW,gridH).x,.03,z*(gridH*TILE_S/2+12));
+        this.cityGroup.add(water);
+      }
+    }
+    // A distant ridge hides the edge of the board behind the fortress.
+    for(let i=-9;i<=9;i++){
+      const peak=model('ridge'+(Math.abs(i)%2));
+      peak.position.set(i*2.7,-.1,north-10);
+      peak.scale.setScalar(2.4+.42*Math.cos(i*13.7));
+      this.cityGroup.add(peak);
+      const wood=model(i%2?'grove0':'grove2');
+      wood.position.set(i*2.1,0,north-6.3);
+      wood.scale.setScalar(1.9);
+      this.cityGroup.add(wood);
     }
     const torch1 = createDioramaProp('torch');
     torch1.position.set(-4, 0, -3);
@@ -157,7 +166,7 @@ export class City3DScene {
 
     // River & Roads
     const roadMat = nation.epoch >= 5
-      ? new THREE.MeshStandardMaterial({ color: 0x3b4048, roughness: 0.85 })
+      ? this.paving
       : m.stone;
 
     for (let y = 0; y < gridH; y++) {
@@ -165,26 +174,36 @@ export class City3DScene {
         const tile = grid[y][x];
         if (tile === 'grass') continue;
         const p = this.tileTo3D(x, y, gridW, gridH);
-        const plane = new THREE.Mesh(new THREE.PlaneGeometry(TILE_S, TILE_S), tile === 'water' ? m.water : roadMat);
+        const plane = new THREE.Mesh(new THREE.PlaneGeometry(TILE_S, TILE_S), tile === 'water' ? this.stream : roadMat);
         plane.rotation.x = -Math.PI / 2;
         plane.position.set(p.x, tile === 'water' ? 0.03 : 0.02, p.z);
         plane.receiveShadow = true;
         this.cityGroup.add(plane);
+        if(tile==='water'){
+          const detail=model(y===6?'bridge':'ripples');
+          detail.position.set(p.x,.047,p.z);
+          this.cityGroup.add(detail);
+        }
       }
     }
 
     // All 3D Buildings
     for (const b of buildings) {
       const p = this.tileTo3D(b.x, b.y, gridW, gridH);
-      const mesh = this.makeBuilding3D(b, nation.epoch, nation.color);
+      const mesh = this.makeBuilding3D(b, nation.color);
+      this.picks.push(mesh);
       mesh.position.set(p.x, 0, p.z);
       this.cityGroup.add(mesh);
     }
   }
 
-  pickTile(clientX, clientY, W, H, gridW, gridH) {
+  pickTile(clientX, clientY, W, H, gridW, gridH, select=false) {
     const mouse = new THREE.Vector2((clientX / W) * 2 - 1, -(clientY / H) * 2 + 1);
     this.raycaster.setFromCamera(mouse, this.camera);
+    if(select && this.picks) {
+      const [hit]=this.raycaster.intersectObjects(this.picks,false);
+      if(hit)return hit.object.userData.cell;
+    }
     const hit = new THREE.Vector3();
     if (!this.raycaster.ray.intersectPlane(this.groundPlane, hit)) return null;
     const gx = Math.round(hit.x / TILE_S + (gridW - 1) / 2);
@@ -199,14 +218,15 @@ export class City3DScene {
   }
 
   render(city, nation, hoverTile, dt) {
-    const sig = `${city.id}_${nation.epoch}_${city.buildings.map(b => `${b.id}:${b.x},${b.y}:${b.buildLeft}:${b.level}`).join('|')}_${city.grid.flat().filter(x => x === 'road').length}`;
-    if (sig !== this.lastSignature) {
+    const sig = `${city.id}_${nation.epoch}_${nation.color}_${city.buildings.map(b => `${b.id}:${b.x},${b.y}:${b.buildLeft}:${b.level}`).join('|')}_${city.grid.flat().filter(x => x === 'road').length}`;
+    if (sig !== this.lastSignature || this.activeCity !== city) {
+      this.activeCity=city;
       this.lastSignature = sig;
       this.rebuildCity(city, nation);
     }
     for (const sp of this.spinners) sp.rotation.z += dt * 1.4;
 
-    if (hoverTile) {
+    if (hoverTile && !hoverTile.castle) {
       const p = this.tileTo3D(hoverTile.x, hoverTile.y, city.gridW, city.gridH);
       this.hoverBox.position.set(p.x, 0.07, p.z);
       this.hoverBox.visible = true;

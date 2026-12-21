@@ -742,6 +742,40 @@ function openModal(html) {
   if (close) close.onclick = () => $('infoModal').classList.remove('open');
 }
 
+function openCastle() {
+  const city = getActiveCity();
+  if (!city) return;
+  openModal(`
+    <div class="castle-title"><h2 id="castleName"></h2>
+      <button class="btn close-info">Вернуться в город</button>
+    </div>
+    <div class="castle-rooms">
+      <img src="./assets/blender/halls.jpg" alt="Библиотека слева, тронный зал в центре, оружейная справа">
+      <button class="btn" id="roomLibrary">Библиотека<small>Технологии</small></button>
+      <button class="btn" id="roomThrone">Тронный зал<small>Дипломатия</small></button>
+      <button class="btn" id="roomArmory">Оружейная<small>Найм войск</small></button>
+    </div>
+    <div id="castleRoster"></div>`);
+  $('castleName').textContent = 'Замок · ' + city.name;
+  $('roomLibrary').onclick = () => {
+    $('infoModal').classList.remove('open');
+    $('btnOpenTech').click();
+  };
+  $('roomThrone').onclick = openDiplomacyModal;
+  $('roomArmory').onclick = () => {
+    const roster=$('castleRoster');
+    roster.innerHTML=$('unitRecruitList').innerHTML;
+    roster.querySelectorAll('[data-uid]').forEach(el=>{
+      el.onclick=()=>{
+        recruitUnitInCity(city,el.dataset.uid);
+        $('roomArmory').click();
+      };
+    });
+    roster.scrollIntoView({block:'nearest'});
+  };
+}
+$('btnCastle').onclick=openCastle;
+
 function openEpochModal() {
   const p = state.nations[0];
   const chk = checkEpochAdvance(state, p);
@@ -1155,7 +1189,7 @@ window.addEventListener('mousemove', e => {
     }
   } else if (view === 'city' && state) {
     const city = getActiveCity();
-    hoverCity = city ? city3D.pickTile(mx, my, canvas.width, canvas.height, city.gridW, city.gridH) : null;
+    hoverCity = city ? city3D.pickTile(mx, my, canvas.width, canvas.height, city.gridW, city.gridH, cityTool.mode==='select') : null;
   } else if (view === 'battle' && battle) {
     const h = battle3D.pickHex(mx, my, canvas.width, canvas.height);
     battle.hoverHex = h;
@@ -1186,8 +1220,9 @@ canvas.addEventListener('click', e => {
   const mx = e.clientX - rect.left, my = e.clientY - rect.top;
   if (view === 'city' && state) {
     const city = getActiveCity();
-    const h = city ? city3D.pickTile(mx, my, canvas.width, canvas.height, city.gridW, city.gridH) : null;
-    if (h) handleCityGridClick(h.x, h.y);
+    const h = city ? city3D.pickTile(mx, my, canvas.width, canvas.height, city.gridW, city.gridH, cityTool.mode==='select') : null;
+    if (h?.castle) openCastle();
+    else if (h) handleCityGridClick(h.x, h.y);
   } else if (view === 'battle' && battle) {
     const h = battle3D.pickHex(mx, my, canvas.width, canvas.height);
     if (h) battle.handleClick(h.c, h.r);
@@ -1195,9 +1230,9 @@ canvas.addEventListener('click', e => {
 });
 
 canvas.addEventListener('wheel', e => {
-  if (view !== 'world') return;
+  if (!['world','city'].includes(view)) return;
   e.preventDefault();
-  world3D.zoomBy(e.deltaY);
+  (view==='city'?city3D:world3D).zoomBy(e.deltaY);
 }, { passive: false });
 
 $('minimapCanvas').addEventListener('click', e => {

@@ -259,14 +259,14 @@ body[data-theme="modern"] .btn, body[data-theme="futuristic"] .btn {
 
 /* Main Menu */
 .menu-hero {
-  height: 175px; border-radius: 8px; border: 1.5px solid var(--border);
-  background: #141218 url('../assets/art/castle_inferno.jpg') center/cover no-repeat;
+  height: clamp(185px,32vh,310px); border-radius: 8px; border: 1.5px solid var(--border);
+  background: #141218 url('../assets/blender/valley.jpg') center/cover no-repeat;
   position: relative; overflow: hidden; margin-bottom: 16px;
   display: flex; flex-direction: column; justify-content: flex-end; padding: 16px 20px;
 }
 .menu-hero::before {
   content: ''; position: absolute; inset: 0;
-  background: linear-gradient(180deg, rgba(10,8,12,0.25), rgba(10,8,12,0.92));
+  background: linear-gradient(180deg, transparent 40%, rgba(10,8,12,0.95));
 }
 .menu-hero > * { position: relative; z-index: 1; }
 .menu-hero h1 { font-family: var(--font-head); font-size: 34px; color: #ffe58f; letter-spacing: 2px; }
@@ -340,3 +340,12 @@ body[data-theme="modern"] .btn, body[data-theme="futuristic"] .btn {
   .modal-head { flex-wrap: wrap; gap: 8px; }
   .modal-head h2 { font-size: 16px; }
 }
+
+.castle-title { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; color:var(--accent); }
+.castle-rooms { position:relative; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; background:#000; }
+.castle-rooms img { grid-column:1/-1; width:100%; display:block; }
+.castle-rooms button { position:relative; padding:9px 2px; }
+.castle-rooms button::before { content:""; position:absolute; bottom:100%; left:0; width:100%; aspect-ratio:0.74; }
+.castle-rooms button:hover::before { background:linear-gradient(transparent,#fbd57230); }
+.castle-rooms small { display:block; margin-top:4px; color:var(--text); }
+#castleRoster:not(:empty) { max-height:27vh; overflow:auto; margin-top:12px; }
