@@ -4,7 +4,9 @@
 
 import * as THREE from '../../assets/vendor/three.module.js';
 import { WTILE } from './state.js';
-import { model, fortress } from './blender.js';
+import {skyline} from './life.js';
+import {capitalStage} from '../../data/capital.js';
+import { model } from './blender.js';
 
 const HEX_R = 1.0;
 const SQRT3 = Math.sqrt(3);
@@ -163,7 +165,7 @@ export class World3DScene {
     const {w,fog,deposits,landmarks}=state.world;
     const visible=o=>fog[o.y*w+o.x];
     const key=JSON.stringify([state.selectedArmyId,
-      state.cities.map(c=>[c.wx,c.wy,c.ownerId,fog[c.wy*w+c.wx]]),
+      state.cities.map(c=>[c.wx,c.wy,c.ownerId,capitalStage(c,state.nations.find(n=>n.id===c.ownerId)?.epoch||1),fog[c.wy*w+c.wx]]),
       state.nations.map(n=>[n.color,n.epoch]),
       state.armies.map(a=>[a.id,a.x,a.y,a.ownerId,visible(a)]),
       deposits.map(visible),landmarks.map(l=>[l.visited,visible(l)])]);
@@ -182,10 +184,10 @@ export class World3DScene {
       const col = owner?.color || '#a8b0ba';
       const ep = owner ? owner.epoch : 1;
 
-      const cg=fortress(ep,city.ownerId,col);
+      const cg=skyline(capitalStage(city,ep),city.ownerId,col,true);
       cg.position.set(p.x,.48,p.z);
       cg.rotation.y=-.28;
-      cg.scale.setScalar(.92);
+
       this.dynamicGroup.add(cg);
     }
 

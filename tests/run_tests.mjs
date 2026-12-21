@@ -58,7 +58,7 @@ test('Economy, production chains, and multi-epoch transitions work (Epochs 1 -> 
   s.cities[0].pop = 40;
   s.cities[0].buildings.push(
     { id: 'x1', type: 'hut', x: 1, y: 1, level: 1, buildLeft: 0 },
-    { id: 'x2', type: 'hut', x: 2, y: 1, level: 1, buildLeft: 0 }
+    { id: 'x2', type: 'quarry', x: 2, y: 1, level: 1, buildLeft: 0 }
   );
   applyNationTurnEconomy(s, p);
   assert.equal(checkEpochAdvance(s, p).canAdvance, true);
@@ -75,6 +75,10 @@ test('Economy, production chains, and multi-epoch transitions work (Epochs 1 -> 
   }
   computeNationEconomy(s, p);
   p.economy = computeNationEconomy(s, p);
+  assert.equal(advanceNationEpoch(s,p),false); // A large housing estate alone isn't sufficient.
+  p.res.science=1000;
+  ['great_citadel','university','market','market','observatory'].forEach((type,x)=>
+    s.cities[0].buildings.push({id:'m'+x,type,x,y:0,level:1,buildLeft:0}));
   assert.equal(advanceNationEpoch(s, p), true); // -> 3
   assert.equal(advanceNationEpoch(s, p), true); // -> 4
   assert.equal(p.epoch, 4);

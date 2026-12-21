@@ -45,15 +45,15 @@ export const EPOCHS = [
   {
     id: 3,
     key: 'renaissance',
-    name: 'Ренессанс и Порох',
+    name: 'Научная революция',
     years: '1450 – 1750 гг.',
     theme: 'renaissance',
     archStyle: 'renaissance',
     transport: 'carriages',
     musicStyle: 'orchestral',
-    desc: 'Мушкетёры, артиллерия, банковское дело, мануфактуры и великие морские экспедиции.',
+    desc: 'Обсерватория, книгопечатание, банковское дело, порох и первые мануфактуры.',
     unlockResources: [],
-    req: { techs: ['gunpowder', 'banking'], minPop: 70, minBuildings: 11, minTechCount: 14 }
+    req: { techs: ['gunpowder', 'banking', 'bridge_building', 'writing'], minPop: 70, minBuildings: 11, minTechCount: 14 }
   },
   {
     id: 4,

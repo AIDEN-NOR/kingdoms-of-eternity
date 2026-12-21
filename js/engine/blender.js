@@ -40,10 +40,10 @@ const types={
   hut:'hut', hunter:'hut',stone_house:'manor',tavern:'tavern',bank:'manor',manor:'manor',
   mine:'mine',quarry:'mine',oil:'mine',lumber:'lumber',farm:'farm',hydroponics:'farm',
   windmill:'windmill',stables:'stables',market:'market',granary:'granary',smithy:'smithy',
-  barracks:'barracks',castle_wall:'wall',tower:'tower',wonder_citadel:'citadel0',
+  barracks:'barracks',castle_wall:'wall',tower:'tower',wonder_citadel:'gatehouse',
   theater:'library',library:'library',university:'library',park:'park',
   powerplant:'factory',factory:'factory',factory_mod:'factory',shipyard:'factory',
-  lab:'lab',clinic:'lab',airport:'lab',observatory:'dome',nuclear:'dome',fusion:'dome',
+  lab:'lab',clinic:'lab',airport:'lab',observatory:'academy',nuclear:'dome',fusion:'dome',
   fab:'data',nano:'data',depot:'data',bunker:'data',datacenter:'data',solar:'solar',
   skyscraper:'city',apartments:'office',tenement:'office',arcology:'skykeep',
   spaceport:'rockets',wonder_ai:'dome',wonder_expo:'dome'

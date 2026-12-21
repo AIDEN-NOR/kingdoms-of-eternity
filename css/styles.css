@@ -349,3 +349,34 @@ body[data-theme="modern"] .btn, body[data-theme="futuristic"] .btn {
 .castle-rooms button:hover::before { background:linear-gradient(transparent,#fbd57230); }
 .castle-rooms small { display:block; margin-top:4px; color:var(--text); }
 #castleRoster:not(:empty) { max-height:27vh; overflow:auto; margin-top:12px; }
+
+#panorama, .preview #cityHud, .preview #topHud {display:none!important}
+.preview #panorama {
+  display:flex!important; align-items:center; justify-content:center; gap:12px;
+  position:fixed; bottom:3%; left:50%; transform:translateX(-50%); z-index:40;
+  width:min(820px,94vw); box-sizing:border-box; padding:16px;
+  background:linear-gradient(115deg,#121c23f5,#232b2ff5); color:#f1e7d0;
+  box-shadow:0 12px 40px #0009; border:1px solid #aa8950; border-radius:12px;
+}
+#panorama header {flex:1;text-align:center;line-height:1.45;font-size:14px}
+#eraIndex {font:11px system-ui;letter-spacing:3px;color:#debe78}
+#eraName {display:block;font: bold 26px Georgia,serif;margin:4px}
+#panorama .btn:disabled {opacity:.35}
+.city-tools {display:flex;gap:4px}
+.city-tools button:first-child {flex:1}
+.era-goals {display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:6px;margin:12px 0}
+.era-goals div {padding:7px;background:#ffffff09;font-size:13px;border-left:2px solid #bd9458}
+.era-goals b {float:right;margin-left:6px}
+.era-goals div.met {border-color:#75c79a;color:#90dcb2}
+.era-goals small {display:block;color:var(--muted)}
+@media(max-width:700px){
+ .preview #panorama {flex-wrap:wrap;gap:6px;padding:8px}
+ #panorama header {flex:1 0 100%;order:-1}
+ #eraName {font-size:20px}
+}
+.era-goals button {
+  float:right; margin:-3px 0 -3px 8px; padding:2px 8px; background:#bd945826;
+  border:1px solid #bd945866; border-radius:4px; color:#eed6a4; cursor:pointer
+}
+.era-goals button:hover,.era-goals button:focus-visible {background:#bd945864}
+.goal-focus {outline:2px solid #ffdc80;outline-offset:-2px;box-shadow:0 0 16px #eea74788}

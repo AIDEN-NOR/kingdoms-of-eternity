@@ -1,5 +1,6 @@
 // AI Nations (2-8 states, 6 personalities), Full Diplomacy, and In-Game Player AI Creation & Delegation
 
+import { EPOCHS } from '../../data/epochs.js';
 import { AI_PERSONALITIES, AI_SPECIALIZATIONS } from '../../data/story.js';
 import { BUILDINGS, BUILDING_MAP } from '../../data/buildings.js';
 import { TECHS, TECH_MAP } from '../../data/techs.js';
@@ -117,6 +118,32 @@ export function getNationMilitaryPower(state, nationId) {
 }
 
 // Run all AI Nations' turns using the SAME economy & tech rules as the player
+// Meet the same milestones as the player without filling the whole valley with huts.
+function planCity(city,nation) {
+  const count=id=>city.buildings.filter(b=>b.type===id && !b.damaged).length;
+  const next=EPOCHS[nation.epoch]?.req;
+  const plan=['quarry','hut','scribe_hut','market','farm','iron_mine',
+    'university','great_citadel','observatory','coal_mine','steel_mill','steam_factory',
+    'oil_derrick','coal_plant','research_lab','airport','electronics_fab','datacenter'];
+  const unlocked=b=>b.epoch<=nation.epoch && (!b.reqTech||nation.techs.includes(b.reqTech));
+  const options=[];
+  if(nation.economy.net.food<5)options.push('farm');
+  if(city.metrics.popCap<(next?.minPop||500) && city.pop>=city.metrics.popCap-10){
+    const home=BUILDINGS.filter(b=>b.popCap && unlocked(b) && (!b.cost.steel||count('steel_mill'))).at(-1);
+    options.push(home.id);
+  }
+  for(const id of plan){
+    const target=id==='market'?2:1;
+    if(count(id)<target)options.push(id);
+  }
+  if(city.metrics.happiness<50)options.push('tavern');
+  if(next && city.buildings.length<next.minBuildings){
+    options.push(count('farm')*45<next.minPop?'farm':'scribe_hut');
+  }
+  return options.map(id=>BUILDING_MAP[id]).find(b=>unlocked(b) &&
+    (!b.cost.steel||count('steel_mill')) && (!b.cost.electronics||count('electronics_fab')));
+}
+
 export function runAINationsTurn(state, onTriggerBattle) {
   const player = state.nations[0];
 
@@ -156,14 +183,8 @@ export function runAINationsTurn(state, onTriggerBattle) {
     for (const city of myCities) {
       const inProg = city.buildings.filter(b => b.buildLeft > 0).length;
       if (inProg >= 1) continue;
-      const candidates = BUILDINGS.filter(b =>
-        b.epoch <= nation.epoch &&
-        (!b.reqTech || nation.techs.includes(b.reqTech)) &&
-        canAfford(nation.res, b.cost)
-      );
-      if (candidates.length) {
-        // Pick balanced category
-        const pick = candidates[Math.floor(Math.random() * Math.min(8, candidates.length))];
+      const pick=planCity(city,nation);
+      if (pick && canAfford(nation.res,pick.cost)) {
         const spot = findEmptyCityTile(city);
         if (spot) {
           spendRes(nation.res, pick.cost);
@@ -195,14 +216,18 @@ export function runAINationsTurn(state, onTriggerBattle) {
 
     const availUnits = UNITS.filter(u =>
       u.domain === 'land' && u.epoch <= nation.epoch &&
+      (army.stacks.length<5 || army.stacks.some(s=>s.unitId===u.id)) &&
       (!u.reqTech || nation.techs.includes(u.reqTech)) &&
       canAfford(nation.res, u.cost)
     );
-    if (availUnits.length && Math.random() < (0.35 + pers.aggro * 0.45)) {
+    const strength=army.stacks.reduce((sum,s)=>sum+s.count,0);
+    if (strength<20+nation.epoch*10 && nation.res.gold>1400 && nation.economy.net.gold>40 && availUnits.length && Math.random() < (0.35 + pers.aggro * 0.45)) {
       const bestU = availUnits[availUnits.length - 1];
       const count = Math.min(4, Math.max(1, Math.floor((nation.res.gold * 0.25) / (bestU.cost.gold || 50))));
       for (let i = 0; i < count; i++) {
         if (!canAfford(nation.res, bestU.cost)) break;
+        if (Object.entries(bestU.cost).some(([res,amount])=>
+          nation.res[res]-amount < ({gold:1200,steel:150,iron:45,oil:30,electronics:60}[res]||0))) break;
         spendRes(nation.res, bestU.cost);
         const slot = army.stacks.find(s => s.unitId === bestU.id);
         if (slot) slot.count += 1;

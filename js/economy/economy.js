@@ -1,3 +1,4 @@
+import { projects } from '../../data/capital.js';
 // Deep Economy, Production Chains, Population, Happiness, Pollution, Epoch Transitions & Victory Checks
 
 import { EPOCHS, RESOURCES, SEASONS } from '../../data/epochs.js';
@@ -292,27 +293,33 @@ export function applyNationTurnEconomy(state, nation) {
 
 // Check if nation meets all requirements to advance to the next Epoch (cannot simply buy!)
 export function checkEpochAdvance(state, nation) {
-  if (nation.epoch >= 8) return { canAdvance: false, next: null, missing: [] };
-  const next = EPOCHS.find(e => e.id === nation.epoch + 1);
-  if (!next || !next.req) return { canAdvance: false, next: null, missing: [] };
-
-  const eco = nation.economy || computeNationEconomy(state, nation);
-  const missing = [];
-  for (const reqTech of next.req.techs) {
-    if (!nation.techs.includes(reqTech)) {
-      missing.push(`Технология: ${TECH_MAP[reqTech]?.name || reqTech}`);
-    }
+  const next=EPOCHS.find(e=>e.id===nation.epoch+1);
+  if(!next?.req)return {canAdvance:false,next:null,missing:[],goals:[]};
+  const owned=state.cities.filter(c=>c.ownerId===nation.id);
+  const active=owned.flatMap(c=>c.buildings.filter(b=>b.buildLeft<=0 && !b.damaged));
+  const population=owned.reduce((sum,c)=>sum+c.pop,0);
+  const techs=new Set(nation.techs);
+  const goals=[];
+  function goal(label,have,need,kind,id){
+    goals.push({label,have,need,kind,id,done:have>=need});
   }
-  if (eco.totalPop < next.req.minPop) {
-    missing.push(`Население: ${eco.totalPop}/${next.req.minPop}`);
+  goal('Жители',population,next.req.minPop,'population');
+  goal('Готовые постройки',active.length,next.req.minBuildings,'building');
+  goal('Технологии',techs.size,next.req.minTechCount,'research');
+  for(const id of next.req.techs){
+    goal(TECH_MAP[id]?.name||id,Number(techs.has(id)),1,'research',id);
   }
-  if (eco.totalBuildings < next.req.minBuildings) {
-    missing.push(`Постройки: ${eco.totalBuildings}/${next.req.minBuildings}`);
+  for(const id of projects[next.id]){
+    goal(BUILDING_MAP[id].name,active.filter(b=>b.type===id).length,1,'project',id);
   }
-  if (nation.techs.length < next.req.minTechCount) {
-    missing.push(`Изучено технологий: ${nation.techs.length}/${next.req.minTechCount}`);
+  if(next.id===3){
+    goal('Запас науки',nation.res.science||0,1000,'science');
+    const trade=state.nations.some(n=>n.alive && n.id!==nation.id && state.diplomacy?.[nation.id]?.[n.id]?.trade);
+    const markets=active.filter(b=>b.type==='market').length;
+    goal('Торговый договор или два рынка',trade?2:markets,2,'trade');
   }
-  return { canAdvance: missing.length === 0, next, missing };
+  const missing=goals.filter(g=>!g.done).map(g=>g.label+' '+g.have+'/'+g.need);
+  return {canAdvance:!missing.length,next,missing,goals};
 }
 
 export function advanceNationEpoch(state, nation) {

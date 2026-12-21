@@ -261,7 +261,161 @@ for i in [-1,1]:
     box(0,.46*i,.11,1.35,.084,.085,wood)
     for x in [-.53,.53]:box(x,.46*i,0,.114,.11,.44,wood)
 finish('bridge')
+# Capital landmarks and traffic. North is positive Y; vehicles face -Y.
+begin()
+for j in range(10):
+    x=(j-4.5)*.135
+    box(x,0,0,.123,.114,.48,oak if j%2 else wood)
+    cone(x,0,.48,.083,.002,.15,oak,4)
+for z in [.08,.32]:box(0,-.071,z,1.35,.04,.063,wood)
+finish('pickets')
+begin()
+for x in [-.23,.23]:
+    for y in [-.23,.23]:box(x,y,0,.095,.095,.91,wood)
+for j in range(4):box(0,-.281,.11+j*.19,.39,.048,.045,oak)
+box(0,0,.74,.72,.72,.21,oak);roof(0,0,1.28,.88,.79,.43,'a34721')
+for x in [-.25,.25]:
+    for y in [-.25,.25]:box(x,y,.9,.071,.071,.4,wood)
+flag(0,0,1.69,.75)
+finish('watch')
+begin()
+cottage(0,.1,'a55328',1.22,.93,.84)
+for x in [-.52,.52]:
+    box(x,-.51,0,.075,.09,.62,wood)
+    box(x,-.53,.39,.17,.04,.23,team)
+for i in range(3):box(0,-.6+i*.08,.05*i,.69,.22,.059,oak)
+flag(.06,0,1.22,1.09)
+finish('longhouse')
+begin()
+for x in [-.43,.43]:turret(x,0,.93,.225,None)
+wall(0,0,.68,.675)
+arch(0,-.092,0,.37,.59,dark)
+for x in [-.12,-.06,0,.06,.12]:box(x,-.124,0,.022,.03,.45,oak)
+flag(.43,0,.98)
+finish('gatehouse')
+begin()
+box(0,0,.36,2.4,.64,.14,stone)
+for x in [-1.12,-.6,.6,1.12]:
+    box(x,0,0,.17,.61,.41,shade)
+    for y in [-.27,.27]:
+        box(x,y,.49,.11,.11,.27,trim)
+        cone(x,y,.76,.092,0,.139,gold,6)
+for y in [-.266,.266]:
+    box(0,y,.565,2.4,.054,.06,trim)
+    for i in range(16):box(-1.125+.15*i,y,.48,.044,.048,.12,stone)
+finish('gallery')
+begin()
+cone(0,0,0,.57,.53,.2,shade,12)
+cone(0,0,.18,.46,.46,.73,stone,12)
+for i in range(12):
+    a=pi*i/6
+    box(.445*sin(a),-.445*cos(a),.3,.121,.046,.48,glass,a)
+cone(0,0,.9,.54,.54,.094,trim,12)
+for i in range(5):cone(0,0,1+i*.086,.5*cos(i*.27),.5*cos((i+1)*.27),.086,teal,12)
+box(.12,-.31,1.24,.15,.69,.125,wood,-.22)
+box(.191,-.632,1.21,.2,.08,.2,gold,-.22)
+cone(0,0,1.42,.09,.01,.23,gold)
+finish('academy')
+begin()
+for i in range(3):
+    s=1.18-i*.275
+    box(0,0,i*.47,s,s,.49,'be8053')
+    for j in range(3):
+        box((j-1)*s*.28,-s*.5,i*.47+.08,.075,.03,.31,glass)
+    box(0,0,i*.47+.4,s+.049,s+.045,.069,trim)
+cone(0,0,1.41,.2,0,.65,iron,4)
+finish('deco')
+begin()
+for i in [-1,1]:
+    box(i*.38,0,0,.32,.6,1.58,slate)
+    for d in [-.1,0,.1]:box(i*.38+d,-.31,.1,.036,.035,1.42,sky)
+    cone(i*.38,0,1.58,.15,.04,.39,iron)
+for z in [.26,.84,1.38]:box(0,0,z,1,.48,.15,glass)
+box(0,-.26,.79,.4,.06,.28,sky)
+finish('relay')
+begin()
+for j in range(3):
+    cone(0,0,j*.141,.71-.1*j,.62-.1*j,.135,iron,12)
+    cone(0,0,j*.141+.12,.63-.1*j,.63-.1*j,.033,sky,12)
+for j in range(6):
+    a=pi*j/3
+    x=.48*sin(a);y=.48*cos(a)
+    cone(x,y,.35,.135,.062,.77,glass)
+    cone(x,y,1.12,.069,0,.37,gold)
+cone(0,0,.57,.012,.342,.46,sky)
+cone(0,0,1.03,.342,.01,.56,sky)
+finish('mind')
+# Citizens have separate legs animated in Three.js.
+for kind in ['citizen','guard','worker']:
+    begin()
+    coat=team if kind=='guard' else ('b24d28' if kind=='worker' else teal)
+    cone(0,0,.164,.113,.091,.224,coat,6)
+    box(0,-.014,.381,.139,.142,.135,'eeb583')
+    cone(0,0,.48,.125 if kind!='guard' else .107,.061,.099,gold if kind=='worker' else iron if kind=='guard' else wood,6)
+    for d in [-1,1]:box(d*.103,0,.212,.049,.067,.153,coat)
+    if kind=='guard':
+        box(.158,0,.09,.022,.023,.55,wood)
+        cone(.158,0,.632,.039,.001,.109,iron,4)
+    if kind=='worker':
+        box(0,-.1,.23,.297,.165,.161,oak)
+        box(0,-.19,.32,.294,.015,.025,wood)
+    finish(kind)
+begin();box(0,0,-.17,.063,.078,.18,slate);box(0,-.026,-.175,.072,.118,.053,wood);finish('boot')
+for kind in ['wagon','motor','electric','locomotive']:
+    begin()
+    body=oak if kind=='wagon' else red if kind=='motor' else teal if kind=='electric' else slate
+    box(0,0,.13,.454,.79,.17,body)
+    for x in [-.231,.231]:
+        for y in [-.25,.25]:
+            box(x,y,.034,.09,.189,.199,dark)
+            box(x*1.17,y,.084,.026,.097,.097,iron)
+    if kind=='wagon':
+        for x in [-.216,.216]:box(x,0,.273,.045,.8,.146,wood)
+        for i in range(3):box(0,i*.198-.16,.319,.35,.182,.172,'d79745')
+        for d in [-1,1]:box(d*.12,-.57,.14,.032,.46,.039,wood)
+    else:
+        box(0,.073,.3,.401,.403,.19,glass)
+        box(0,.067,.481,.42,.42,.045,body)
+        for d in [-1,1]:box(d*.13,-.402,.195,.087,.02,.063,lit)
+        if kind=='locomotive':
+            cone(0,-.26,.3,.057,.085,.364,wood)
+            box(0,.116,.48,.45,.44,.207,red)
+        if kind=='electric':box(0,-.414,.178,.43,.018,.038,sky)
+    finish(kind)
+begin()
+box(0,0,0,1,.16,.13,trim);box(0,0,0,.146,.96,.155,glass)
+box(0,.39,.14,.089,.2,.197,red);box(0,.412,.11,.39,.115,.041,trim)
+cone(0,-.49,0,.071,.02,.152,sky)
+finish('plane')
+begin()
+box(0,0,0,.98,.145,.12,slate);box(0,0,0,.12,.96,.156,slate)
+for j in range(4):
+    a=j*pi*.5
+    cone(.44*sin(a),.44*cos(a),.122,.204,.207,.04,sky)
+box(0,0,-.1,.262,.248,.291,glass)
+finish('drone')
+begin()
+box(0,0,.057,.68,1.33,.22,wood)
+box(0,0,.256,.574,1.21,.056,oak)
+box(0,0,.29,.034,.056,.941,wood)
+box(.042,0,.572,.564,.038,.538,trim)
+box(.051,-.026,.627,.071,.029,.44,team)
+flag(.002,0,1.19,.59)
+finish('cutter')
+begin()
+box(0,0,.06,.77,1.62,.24,slate)
+box(0,.372,.3,.637,.532,.35,trim)
+box(0,.367,.49,.652,.55,.084,glass)
+for x in [-.16,.16]:box(x,-.298,.313,.29,.62,.246,red if x>0 else teal)
+finish('freighter')
+begin();cone(0,0,0,.043,.033,.83,wood);cone(0,0,.8,.104,.104,.18,lit);cone(0,0,.98,.16,.016,.143,slate);finish('lamp')
+
 (out/'meshes.js').write_text('// Generated by Blender: palette, vertex positions in millimetres, indexed triangles with colour.\nexport const meshes = {\n'+',\n'.join(json.dumps(k)+':'+json.dumps(v,separators=(',',':')) for k,v in models.items())+'\n};\n')
+if os.getenv('MESH_ONLY'):
+    # Headless rebuild without changing the existing promotional stills.
+    bpy.ops.wm.quit_blender()
+    raise SystemExit(0)
+
 # Cutaway: west archive, central throne dais, eastern armoury.
 def room(x,w,back):
     for i in range(8):

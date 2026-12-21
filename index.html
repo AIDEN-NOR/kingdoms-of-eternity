@@ -44,9 +44,17 @@
   </div>
 
   <!-- INTERACTIVE CITY BUILDER HUD -->
+  <section id="panorama" aria-label="Панорама эпох">
+    <button class="btn" id="eraPrev" aria-label="Предыдущая стадия">◀</button>
+    <header aria-live="polite"><span id="eraIndex"></span><strong id="eraName"></strong><span id="eraLine"></span></header>
+    <button class="btn" id="eraNext" aria-label="Следующая стадия">▶</button>
+    <button class="btn" id="eraLight">Сутки</button>
+    <button class="btn primary" id="eraExit">В город</button>
+  </section>
   <div id="cityHud">
     <div class="city-sidebar">
       <h3 id="cityTitle">Город</h3>
+      <div class="city-tools"><button class="btn" id="btnPanorama">Панорама эпох</button><button class="btn" id="cityLight">Сутки</button></div>
       <button class="btn primary" id="btnCastle">Войти в замок</button>
       <div style="display:flex;gap:4px;flex-wrap:wrap" id="citySwitcher"></div>
       <div style="display:flex;gap:4px;flex-wrap:wrap">

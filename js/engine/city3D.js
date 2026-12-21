@@ -3,9 +3,12 @@
 // rotating windmills, factories, skyscrapers, glowing fusion domes), torchlight & raycasting.
 
 import * as THREE from '../../assets/vendor/three.module.js';
-import { model, buildingModel, fortress } from './blender.js';
+import { model, buildingModel } from './blender.js';
 import { BUILDING_MAP } from '../../data/buildings.js';
 import { getSharedPBRMaterials, createDioramaProp } from './threeMaterials.js';
+
+import {capitalStage} from '../../data/capital.js';
+import {skyline,populate} from './life.js';
 
 const TILE_S = 1.35;
 
@@ -48,6 +51,7 @@ export class City3DScene {
     sun.shadow.camera.left = -16; sun.shadow.camera.right = 16;
     sun.shadow.camera.top = 16; sun.shadow.camera.bottom = -16;
     this.scene.add(sun);
+    this.sun=sun; this.hemi=hemi; this.time=0; this.night=0;
 
     this.hoverBox = new THREE.Mesh(
       new THREE.PlaneGeometry(TILE_S * 0.94, TILE_S * 0.94),
@@ -94,6 +98,7 @@ export class City3DScene {
 
   rebuildCity(city, nation) {
     this.cityGroup.traverse(o=>{
+      if(o.isInstancedMesh)o.dispose();
       if(o.geometry && !o.geometry.hasAttribute('color')) o.geometry.dispose();
     });
     this.cityGroup.clear();
@@ -110,29 +115,33 @@ export class City3DScene {
 
     // The keep and curtain walls sit outside the playable grid.
     const north = -gridH*TILE_S/2;
-    const castle = fortress(nation.epoch,nation.id,nation.color);
-    castle.position.set(-1.6,0,north-1.42);
-    castle.scale.setScalar(2.42);
-    castle.userData.cell={castle:true};
+    const stage=capitalStage(city,nation.epoch);
+    const castle=skyline(stage,nation.id,nation.color);
+    castle.position.set(-1.6,0,north-1.6);
     this.cityGroup.add(castle);
-    this.picks.push(castle);
+    for(const mesh of castle.children){
+      mesh.userData.cell={castle:true};
+      this.picks.push(mesh);
+    }
+    const wall=i=>model(stage<2?(i%5?'pickets':'watch'):(i%5?'wall':'tower'),nation.color);
     for(let i=0;i<gridW;i++){
       const x=(i-(gridW-1)/2)*TILE_S;
-      if(Math.abs(x+1.6)>1.65 && grid[0][i]!=='water'){
-        const piece=model(i%4===0?'tower':'wall',nation.color);
+      if(stage && Math.abs(x+1.6)>(stage>=3?3.7:1.65) && grid[0][i]!=='water'){
+        const piece=wall(i);
         piece.position.set(x,0,north-.48);
         this.cityGroup.add(piece);
       }
+      if(grid[0][i]==='water')continue;
       const trees=model('grove'+(i%3));
-      trees.position.set(x,0,north-4.1);
+      trees.position.set(x,0,north-5.0);
       trees.scale.setScalar(1.7);
       this.cityGroup.add(trees);
     }
     for (let side of [-1,1]) for(let i=0;i<gridH;i++) {
-      const panel=model(i%5===0?'tower':'wall',nation.color);
+      const panel=wall(i);
       panel.position.set(side*(gridW*TILE_S/2+.5),0,(i-(gridH-1)/2)*TILE_S);
       panel.rotation.y=Math.PI/2;
-      this.cityGroup.add(panel);
+      if(stage)this.cityGroup.add(panel);
       const group=model('grove'+(i%3));
       group.position.set(side*(gridW*TILE_S/2+2.35),0,panel.position.z);
       group.scale.setScalar(1.4);
@@ -149,19 +158,36 @@ export class City3DScene {
     }
     // A distant ridge hides the edge of the board behind the fortress.
     for(let i=-9;i<=9;i++){
-      const peak=model('ridge'+(Math.abs(i)%2));
-      peak.position.set(i*2.7,-.1,north-10);
-      peak.scale.setScalar(2.4+.42*Math.cos(i*13.7));
-      this.cityGroup.add(peak);
+      const channel=(grid[0].indexOf('water')+1-gridW/2)*TILE_S;
+      if(Math.abs(i*2.7-channel)>2.6){
+        const peak=model('ridge'+(Math.abs(i)%2));
+        peak.position.set(i*2.7,-.1,north-10);
+        peak.scale.setScalar(2.4+.42*Math.cos(i*13.7));
+        this.cityGroup.add(peak);
+      }
+      if(Math.abs(i*2.1-channel)<2.2)continue;
       const wood=model(i%2?'grove0':'grove2');
       wood.position.set(i*2.1,0,north-6.3);
       wood.scale.setScalar(1.9);
       this.cityGroup.add(wood);
     }
+    const occupied=new Set(buildings.map(b=>b.y*gridW+b.x));
+    const grass=[];
+    for(let i=0;i<gridW*gridH;i++){
+      const x=i%gridW,y=Math.floor(i/gridW);
+      if(!occupied.has(i) && grid[y][x]==='grass' && (i*37)%11<4)
+        grass.push(this.tileTo3D(x,y,gridW,gridH));
+    }
+    if(grass.length){
+      const meadow=model('meadow',nation.color,grass.length);
+      grass.forEach((p,i)=>meadow.setMatrixAt(i,new THREE.Matrix4().makeTranslation(p.x,0,p.z)));
+      meadow.castShadow=false;
+      this.cityGroup.add(meadow);
+    }
     const torch1 = createDioramaProp('torch');
-    torch1.position.set(-4, 0, -3);
+    torch1.position.set(-2.3, 0, north-.1);
     const torch2 = createDioramaProp('torch');
-    torch2.position.set(4, 0, 3);
+    torch2.position.set(-.9, 0, north-.1);
     this.cityGroup.add(torch1, torch2);
 
     // River & Roads
@@ -195,6 +221,7 @@ export class City3DScene {
       mesh.position.set(p.x, 0, p.z);
       this.cityGroup.add(mesh);
     }
+    this.animateLife=populate(this.cityGroup,city,stage,(x,y)=>this.tileTo3D(x,y,gridW,gridH),north);
   }
 
   pickTile(clientX, clientY, W, H, gridW, gridH, select=false) {
@@ -218,12 +245,20 @@ export class City3DScene {
   }
 
   render(city, nation, hoverTile, dt) {
-    const sig = `${city.id}_${nation.epoch}_${nation.color}_${city.buildings.map(b => `${b.id}:${b.x},${b.y}:${b.buildLeft}:${b.level}`).join('|')}_${city.grid.flat().filter(x => x === 'road').length}`;
+    const sig = `${Math.floor(city.pop/15)}_${city.id}_${nation.epoch}_${nation.color}_${city.buildings.map(b => `${b.id}:${b.type}:${b.damaged}:${b.x},${b.y}:${b.buildLeft}:${b.level}`).join('|')}_${city.grid.map(row=>row.join('')).join('|')}`;
     if (sig !== this.lastSignature || this.activeCity !== city) {
       this.activeCity=city;
       this.lastSignature = sig;
       this.rebuildCity(city, nation);
     }
+    this.time+=dt;
+    const target=this.lightMode==='night'?1:this.lightMode==='day'?0:
+      THREE.MathUtils.smoothstep(-Math.cos(this.time*.075),.1,.95);
+    this.night+= (target-this.night)*Math.min(1,dt*4);
+    this.sun.intensity=2.45-1.82*this.night;
+    this.hemi.intensity=1.65-.85*this.night;
+    this.sun.color.setRGB(1-.65*this.night,.79-.34*this.night,.52+.48*this.night);
+    this.animateLife(this.time,this.night);
     for (const sp of this.spinners) sp.rotation.z += dt * 1.4;
 
     if (hoverTile && !hoverTile.castle) {

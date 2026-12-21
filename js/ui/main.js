@@ -2,6 +2,8 @@
 // Ties together Global 2.5D Map, Interactive 16x12 City Builder, 104-Tech Tree,
 // 8 Epochs, 65 Buildings, 52 Units, Hex Tactical Combat, Diplomacy, AI Core, Story Campaign & Saves.
 
+import {CAPITAL,capitalStage} from '../../data/capital.js';
+import {previewControls} from './panorama.js';
 import { EPOCHS, RESOURCES, SEASONS } from '../../data/epochs.js';
 import { BUILDINGS, BUILDING_MAP, BUILDING_CATEGORIES } from '../../data/buildings.js';
 import { TECHS, TECH_MAP, TECH_BRANCHES } from '../../data/techs.js';
@@ -112,7 +114,9 @@ function centerOnTile(wx, wy) {
   world3D.centerOn(wx, wy);
 }
 
+const preview=previewControls(city3D,()=>state.nations[0].color,()=>capitalStage(getActiveCity(),state.nations[0].epoch));
 function switchView(nextView) {
+  preview.close();
   view = nextView;
   $('topHud').style.display = (view === 'world' || view === 'city') ? 'flex' : 'none';
   $('worldBottomHud').style.display = view === 'world' ? 'flex' : 'none';
@@ -239,6 +243,9 @@ function renderCitySidebar() {
   state.activeCityId = city.id;
   const m = city.metrics || computeNationEconomy(state, p) && city.metrics;
 
+  const stage=capitalStage(city,p.epoch);
+  $('btnCastle').textContent=CAPITAL[stage][0]+' · '+(stage<2?'Ратуша':'Войти в замок');
+  $('btnCastle').title=CAPITAL[stage][1];
   $('cityTitle').textContent = `${city.name} (Нас. ${city.pop}/${m.popCap})`;
 
   // Switch between multiple owned cities
@@ -553,7 +560,16 @@ function endTurn() {
   state.year += ep <= 2 ? 12 : ep <= 4 ? 5 : 2;
 
   const p = state.nations[0];
+  const stages=new Map(state.cities.filter(c=>c.ownerId===p.id).map(c=>[c,capitalStage(c,p.epoch)]));
   const { deficits } = applyNationTurnEconomy(state, p);
+  for(const [city,previous] of stages){
+    const stage=capitalStage(city,p.epoch);
+    if(stage>previous){
+      const line=city.name+' · '+CAPITAL[stage][1];
+      state.log.unshift(line);
+      toast(line);
+    }
+  }
   runPlayerAIDelegation(state, p);
 
   // Refresh player armies
@@ -602,7 +618,9 @@ function checkStoryEvents() {
   if (state.mode === 'campaign') {
     for (const ev of CAMPAIGN_EVENTS) {
       if (state.triggeredEvents.includes(ev.id)) continue;
-      if ((ev.trigger.turn && state.turn >= ev.trigger.turn) || (ev.trigger.epoch && p.epoch >= ev.trigger.epoch)) {
+      const built=ev.trigger.project && state.cities.some(c=>c.ownerId===p.id &&
+        c.buildings.some(b=>b.type===ev.trigger.project && !b.buildLeft && !b.damaged));
+      if (built || (ev.trigger.turn && state.turn >= ev.trigger.turn) || (ev.trigger.epoch && p.epoch >= ev.trigger.epoch)) {
         state.triggeredEvents.push(ev.id);
         openEventModal(ev);
         return;
@@ -756,7 +774,9 @@ function openCastle() {
       <button class="btn" id="roomArmory">Оружейная<small>Найм войск</small></button>
     </div>
     <div id="castleRoster"></div>`);
-  $('castleName').textContent = 'Замок · ' + city.name;
+  const stage=capitalStage(city,state.nations[0].epoch);
+  $('castleName').textContent = city.name+' · '+CAPITAL[stage][0];
+  $('castleRoster').textContent = CAPITAL[stage][1];
   $('roomLibrary').onclick = () => {
     $('infoModal').classList.remove('open');
     $('btnOpenTech').click();
@@ -776,6 +796,39 @@ function openCastle() {
 }
 $('btnCastle').onclick=openCastle;
 
+function focusGoal(goal,p){
+  $('infoModal').classList.remove('open');
+  if(goal.kind==='trade')return openDiplomacyModal();
+  const project=goal.kind==='project'?BUILDING_MAP[goal.id]:null;
+  if(goal.kind==='research'||(project?.reqTech && !p.techs.includes(project.reqTech))){
+    // Guide the player to the first researchable prerequisite, preserving current research.
+    let tech=TECH_MAP[project?.reqTech||goal.id];
+    while(tech){
+      const prerequisite=tech.req.find(id=>!p.techs.includes(id));
+      if(!prerequisite)break;
+      tech=TECH_MAP[prerequisite];
+    }
+    $('techBranchFilter').value='all';
+    $('btnOpenTech').click();
+    if(tech){
+      techTree.panX=techTree.el.clientWidth/2-(tech.x+100)*techTree.zoom;
+      techTree.panY=techTree.el.clientHeight/2-(tech.y+45)*techTree.zoom;
+      techTree.applyTransform();
+      techTree.el.querySelector(`[data-tid="${tech.id}"]`)?.classList.add('goal-focus');
+    }
+    return;
+  }
+  selectedBuildCat=project?.cat || (goal.kind==='science'?'science':'residential');
+  cityTool={mode:'select',buildingId:null,movingObj:null};
+  updateCityToolButtons();
+  switchView('city');
+  if(project){
+    const item=$('buildCatalog').querySelector(`[data-bid="${project.id}"]`);
+    item?.scrollIntoView({block:'center'});
+    item?.classList.add('goal-focus');
+  }
+}
+
 function openEpochModal() {
   const p = state.nations[0];
   const chk = checkEpochAdvance(state, p);
@@ -792,9 +845,12 @@ function openEpochModal() {
   const nextHtml = chk.next ? `
     <div style="background:rgba(0,0,0,0.45);padding:12px;border-radius:6px;border:1px solid var(--border);margin-bottom:12px">
       <strong style="color:var(--accent)">Переход в Эпоху ${chk.next.id}: ${chk.next.name}</strong>
-      <div style="font-size:12px;margin:6px 0;color:${chk.canAdvance ? 'var(--good)' : '#ffaba3'}">
-        ${chk.canAdvance ? 'Все условия выполнены! Вы можете начать новую эпоху.' : 'Необходимо выполнить: ' + chk.missing.join(' · ')}
-      </div>
+      <div class="era-goals">${chk.goals.map((g,index)=>{
+        const req=g.kind==='project' && BUILDING_MAP[g.id].reqTech;
+        const hint=req && !g.done && !p.techs.includes(req)?'<small>Исследуйте «'+TECH_MAP[req].name+'»</small>':'';
+        const action=g.done?'':`<button data-goal="${index}" aria-label="Открыть — ${g.label}">↗</button>`;
+        return `<div class="${g.done?'met':''}">${action}<b>${g.done?'✓':g.have+'/'+g.need}</b>${g.label}${hint}</div>`;
+      }).join('')}</div>
       <button class="btn primary" id="btnDoEpoch" ${chk.canAdvance ? '' : 'disabled'}>Перейти в Эпоху ${chk.next.id}</button>
     </div>
   ` : '<div style="margin-bottom:12px;color:var(--cyan)">Вы достигли вершины истории — Эпохи Искусственного Интеллекта!</div>';
@@ -805,13 +861,18 @@ function openEpochModal() {
     ${rows}
   `);
 
+  $('infoModalBox').querySelectorAll('[data-goal]').forEach(button=>{
+    button.onclick=()=>focusGoal(chk.goals[Number(button.dataset.goal)],p);
+  });
   if ($('btnDoEpoch')) {
     $('btnDoEpoch').onclick = () => {
       if (advanceNationEpoch(state, p)) {
         applyEraTheme();
         SFX.epochFanfare();
         $('infoModal').classList.remove('open');
-        updateTopHud();
+        switchView('city');
+        const stage=capitalStage(getActiveCity(),p.epoch);
+        toast(CAPITAL[stage].join(' — '));
         checkStoryEvents();
         saveToSlot(state, 'auto');
       }
@@ -1153,6 +1214,13 @@ document.addEventListener('click', e => {
 
 // Keyboard shortcuts
 window.addEventListener('keydown', e => {
+  if(preview.sample){
+    if(e.key==='Escape')preview.close();
+    if(e.key==='ArrowRight')$('eraNext').click();
+    if(e.key==='ArrowLeft')$('eraPrev').click();
+    if(e.code==='Space')e.preventDefault();
+    return;
+  }
   if (!state || $('menuModal').classList.contains('open')) return;
   if (e.target.tagName === 'INPUT') return;
   if (e.code === 'Space' && (view === 'world' || view === 'city')) { e.preventDefault(); endTurn(); }
@@ -1216,6 +1284,7 @@ window.addEventListener('mouseup', e => {
 });
 
 canvas.addEventListener('click', e => {
+  if(preview.sample)return;
   const rect = canvas.getBoundingClientRect();
   const mx = e.clientX - rect.left, my = e.clientY - rect.top;
   if (view === 'city' && state) {
@@ -1256,7 +1325,8 @@ function frame(now) {
   } else if (view === 'city' && state) {
     const city = getActiveCity();
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    if (city) city3D.render(city, state.nations[0], hoverCity, dt);
+    if(preview.sample)city3D.render(preview.sample.city,preview.sample.nation,null,dt);
+    else if (city) city3D.render(city, state.nations[0], hoverCity, dt);
   } else if (view === 'battle' && battle) {
     battle3D.render(ctx, dt, t);
   } else {

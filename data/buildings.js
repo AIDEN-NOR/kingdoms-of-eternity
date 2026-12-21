@@ -347,7 +347,7 @@ export const BUILDINGS = [
   {
     id: 'great_citadel', name: 'Великая Цитадель Вечности', cat: 'wonder', epoch: 2, reqTech: 'fortifications', sprite: 'wonder_citadel',
     cost: { stone: 240, wood: 140, gold: 1200 }, workers: 5, defense: 120, happiness: 15, produces: { gold: 120, science: 25 },
-    desc: 'Чудо света: символ несокрушимости вашей династии.'
+    desc: 'Второй замок и переход между крепостями. На выбранной клетке появятся ворота цитадели. Необходим для научной революции.'
   },
   {
     id: 'world_expo', name: 'Дворец Прогресса', cat: 'wonder', epoch: 4, reqTech: 'steel_architecture', sprite: 'wonder_expo',
